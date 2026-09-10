@@ -1,10 +1,30 @@
 package com.hmdp.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.util.RandomUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.dto.LoginFormDTO;
+import com.hmdp.dto.Result;
+import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.UserMapper;
 import com.hmdp.service.IUserService;
+import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.RegexUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+
+import javax.servlet.http.HttpSession;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static com.hmdp.utils.SystemConstants.USER_NICK_NAME_PREFIX;
 
 /**
  * <p>
@@ -14,7 +34,79 @@ import org.springframework.stereotype.Service;
  * @author 虎哥
  * @since 2021-12-22
  */
+@Slf4j
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
+    /**
+     * 发送手机验证码
+     */
+    @Override
+    public Result sendCode(String phone, HttpSession session) {
+        //校验手机号是否合法
+        if (RegexUtils.isPhoneInvalid(phone)) {  //不合法返回错误信息
+            log.info("发送失败");
+            return Result.fail("手机号格式错误");
+        }
+        //合法生成验证码
+        String code = RandomUtil.randomNumbers(6);
+        //保存验证码到redis
+        stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY +phone,code,2, TimeUnit.MINUTES);
+        //发送验证码
+        log.info("发送验证码成功:{}",code);
+        return Result.ok("发送成功");
+    }
+    /**
+     * 登录功能
+     * @param loginForm 登录参数，包含手机号、验证码；或者手机号、密码
+     */
+    @Override
+    public Result login(LoginFormDTO loginForm, HttpSession session) {
+        //校验手机号是否合法
+        String phone = loginForm.getPhone();
+        if (RegexUtils.isPhoneInvalid(phone)) {  //不合法返回错误信息
+            return Result.fail("手机号格式错误");
+        }
+        String code = loginForm.getCode();
+        // 1. 优先判断验证码是否为空，防止后续空指针异常
+        if (code == null || code.isEmpty()) {
+            return Result.fail("验证码不能为空");
+        }
+        // 2. 从redis中获取保存的验证码
+        String redisCode = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + phone);
+        // 3. 判断 Session 中是否有验证码（防止验证码过期或未生成）
+        if (redisCode == null) {
+            return Result.fail("验证码已过期，请重新获取");
+        }
+        // 4. 使用 .equals() 方法比较字符串的内容
+        if (!redisCode.equals(code)) {
+            return Result.fail("验证码错误");
+        }
+        // 验证通过后，立即删除 Redis 中的验证码（一次性使用）
+        stringRedisTemplate.delete(RedisConstants.LOGIN_CODE_KEY + phone);
+        //查询用户是否存在
+        User user = query().eq("phone", phone).one();
+        if(user==null){ //不存在则创建用户并保存
+            user=createUserWithPhone(phone);
+        }
+        //保存用户信息到redis
+        //生成并保存登录凭证token
+        String token = UUID.randomUUID().toString();
+        UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
+        Map<String, Object> userMap = BeanUtil.beanToMap(userDTO);
+        Map<String, String> stringUserMap = new HashMap<>();
+        userMap.forEach((k, v) -> stringUserMap.put(k, String.valueOf(v)));
+        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY+token,stringUserMap);
+        //设置token有效期30min
+        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,30,TimeUnit.MINUTES);
+        return Result.ok(token);
+    }
+    private User createUserWithPhone(String phone) {
+        String name = USER_NICK_NAME_PREFIX+RandomUtil.randomString(10);
+        User user = User.builder().phone(phone).nickName(name).build();
+        save(user);
+        return user;
+    }
 }
