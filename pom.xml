@@ -61,6 +61,11 @@
             <groupId>org.aspectj</groupId>
             <artifactId>aspectjweaver</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson-spring-boot-starter</artifactId>
+            <version>3.17.7</version> <!-- 适配Spring Boot 2.3 -->
+        </dependency>
     </dependencies>
 
     <build>

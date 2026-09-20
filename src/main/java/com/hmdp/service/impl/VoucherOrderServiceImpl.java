@@ -8,8 +8,12 @@ import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisIdWorker;
+import com.hmdp.utils.RedisLock;
 import com.hmdp.utils.UserHolder;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.aop.framework.AopContext;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +35,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private ISeckillVoucherService seckillVoucherService;
     @Resource
     private RedisIdWorker redisIdWorker;
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private RedissonClient redissonClient;
+
     @Override
     public Result seckillVoucher(Long voucherId) {
         //查询优惠券信息
@@ -48,10 +57,26 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return Result.fail("库存不足!");
         }
         Long userId = UserHolder.getUser().getId();
-        synchronized (userId.toString().intern()) {  //拿到动态代理对象 解决事务失效问题
+        //获取分布式锁 集群下解决一个用户重复下单并发问题
+        //RedisLock redisLock = new RedisLock("order"+userId, stringRedisTemplate);  自己实现的分布式锁
+        //boolean isLock = redisLock.tryLock(5L);
+
+        //Redisson提供的分布式锁
+        RLock redisLock = redissonClient.getLock("lock:order:"+userId);
+        boolean isLock = redisLock.tryLock();
+        //判断是否获取成功
+        if (!isLock){
+            return Result.fail("请勿重复下单");
+        }
+        try {
+            //拿到动态代理对象 解决事务失效问题
             IVoucherOrderService iVoucherOrderService = (IVoucherOrderService) AopContext.currentProxy();
             return iVoucherOrderService.createVoucher(voucherId, userId);
+        } finally {
+            //释放锁
+            redisLock.unlock();
         }
+
     }
     @Transactional
     public Result createVoucher(Long voucherId,Long userId){
