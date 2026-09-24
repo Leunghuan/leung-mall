@@ -110,7 +110,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }if (execute==2){
             return Result.fail("请勿重复下单!");
         }
-        //结果为0 创建并返回订单好 订单保存到阻塞队列
+        //TODO 后期改用RabbitMQ消息队列实现异步下单
+        //结果为0 创建并返回订单好 订单保存到阻塞队列  java提供的阻塞队列受到JVM的内存的限制 有内存溢出的风险
         VoucherOrder voucherOrder = new VoucherOrder();
         long orderId = redisIdWorker.nextId("order");
         voucherOrder.setVoucherId(orderId);
