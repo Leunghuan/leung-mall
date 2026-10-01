@@ -1,6 +1,6 @@
 -- 参数
 local voucherId = ARGV[1]
-local userId = ARGC[2]
+local userId = ARGV[2]
 --key
 local stockKey = "seckill:stock:" .. voucherId
 local orderKey = "seckill:order:" .. userId

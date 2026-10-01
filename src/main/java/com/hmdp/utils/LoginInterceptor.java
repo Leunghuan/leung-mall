@@ -14,7 +14,8 @@ public class LoginInterceptor implements HandlerInterceptor {
         UserDTO user = UserHolder.getUser();
         if (user==null){
             response.setStatus(401);
-            return false;}
+            return false;
+        }
         return HandlerInterceptor.super.preHandle(request, response, handler);
     }
 
