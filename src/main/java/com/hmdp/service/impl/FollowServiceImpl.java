@@ -11,7 +11,6 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.UserHolder;
-import io.lettuce.core.resource.DefaultClientResources;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -36,22 +35,30 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     private StringRedisTemplate stringRedisTemplate;
     @Resource
     private IUserService userService;
-    @Autowired
-    private DefaultClientResources defaultClientResources;
 
 
     @Override
     public Result follow(Long followUserID, Boolean isFollow) {
         Long userId = UserHolder.getUser().getId();
+        //不能关注自己
+        if (userId.equals(followUserID)){
+            return Result.fail("不能关注自己");
+        }
         //判断是否关注
         if (isFollow){
-            //关注
+            //关注：先查一次，避免反复点击插入重复的关注记录
+            Integer count = query().eq("user_id", userId).eq("follow_user_id", followUserID).count();
+            if (count != null && count > 0){
+                //已经关注过了，直接把 Redis 里的集合补齐（防止 Redis 与数据库不一致后无法恢复）
+                stringRedisTemplate.opsForSet().add(RedisConstants.FOLLOWS+userId, followUserID.toString());
+                return Result.ok();
+            }
             Follow follow = Follow.builder()
                     .userId(userId)
                     .followUserId(followUserID).build();
             boolean save = save(follow);
             if (save){
-                //把关注用户的id存入redis的set集合
+                //把关注用户的id存入redis的set集合（为"共同关注"的 SINTER 做准备）
                 stringRedisTemplate.opsForSet().add(RedisConstants.FOLLOWS+userId,followUserID.toString());
             }
         }

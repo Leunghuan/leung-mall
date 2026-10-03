@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * <p>
@@ -40,8 +41,9 @@ public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> i
         List<ShopType> typeList = query().orderByAsc("sort").list();
         //不存在数据库中
         if (typeList == null || typeList.isEmpty()){return Result.fail("店铺类型不存在");}
-        //存在数据库中写入redis并返回
-        stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_TYPE_KEY ,JSONUtil.toJsonStr(typeList));
+        //存在数据库中写入redis并返回（必须设置 TTL，否则数据一改就永远读到旧的）
+        stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_TYPE_KEY ,JSONUtil.toJsonStr(typeList),
+                RedisConstants.CACHE_SHOP_TYPE_TTL, TimeUnit.MINUTES);
         return Result.ok(typeList);
     }
 }

@@ -13,7 +13,6 @@ import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.BeanUtils;
 import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -55,10 +54,19 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
             log.info("发送失败");
             return Result.fail("手机号格式错误");
         }
+        //发送频率限制：同一个手机号 60 秒内只能发一次，防止被刷
+        //setIfAbsent 是"不存在才写入"，成功说明这一分钟内还没发过
+        Boolean first = stringRedisTemplate.opsForValue().setIfAbsent(
+                RedisConstants.LOGIN_CODE_LIMIT_KEY + phone, "1",
+                RedisConstants.LOGIN_CODE_LIMIT_TTL, TimeUnit.SECONDS);
+        if (!Boolean.TRUE.equals(first)) {
+            return Result.fail("验证码发送过于频繁，请稍后再试");
+        }
         //合法生成验证码
         String code = RandomUtil.randomNumbers(6);
-        //保存验证码到redis
-        stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY +phone,code,2, TimeUnit.MINUTES);
+        //保存验证码到redis（TTL 与"多久内有效"一致）
+        stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY +phone,code,
+                RedisConstants.LOGIN_CODE_TTL, TimeUnit.MINUTES);
         //发送验证码
         log.info("发送验证码成功:{}",code);
         return Result.ok("发送成功");
@@ -102,10 +110,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
         Map<String, Object> userMap = BeanUtil.beanToMap(userDTO);
         Map<String, String> stringUserMap = new HashMap<>();
-        userMap.forEach((k, v) -> stringUserMap.put(k, String.valueOf(v)));
+        //用 String.valueOf 之前先判空：icon 为 null 时会被存成字符串 "null"，回填后就变成昵称/头像叫 "null"
+        userMap.forEach((k, v) -> stringUserMap.put(k, v == null ? "" : v.toString()));
         stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY+token,stringUserMap);
-        //设置token有效期30min
-        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,30,TimeUnit.MINUTES);
+        //设置token有效期30min（滑动过期：每次请求由 RefreshTokenInterceptor 续期）
+        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,
+                RedisConstants.LOGIN_USER_TTL,TimeUnit.MINUTES);
         return Result.ok(token);
     }
 

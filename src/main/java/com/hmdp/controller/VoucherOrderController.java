@@ -25,7 +25,6 @@ public class VoucherOrderController {
     private IVoucherOrderService voucherOrderService;
     @PostMapping("seckill/{id}")
     public Result seckillVoucher(@PathVariable("id") Long voucherId) {
-
         return voucherOrderService.seckillVoucher(voucherId);
     }
 }

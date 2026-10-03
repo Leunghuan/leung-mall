@@ -25,7 +25,12 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 
@@ -57,11 +62,9 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
         // 获取当前页数据
         List<Blog> records = page.getRecords();
-        // 查询用户
-        records.forEach(blog -> {
-            this.queryBlogUser(blog);
-            this.isLike(blog);
-        });
+        // 批量查询笔记作者（一次 IN，避免 N+1）
+        fillBlogUsers(records);
+        records.forEach(this::isLike);
         return Result.ok(records);
     }
 
@@ -131,12 +134,19 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
         //查询笔记作者的所有粉丝
         List<Follow> follows = followService.query().eq("follow_user_id", user.getId()).list();
-        //推送新笔记给粉丝
+        //推送新笔记给粉丝（推模式：写扩散，读的时候 O(1)）
         long currentTimeMillis = System.currentTimeMillis();
+        //同一次推送里所有粉丝用的时间戳相同，正好保证"同一条笔记在不同粉丝收件箱里的排序位置一致"
         for (Follow follow:follows){
             Long userId = follow.getUserId();
+            //自己的笔记不推给自己：查的是"关注我的人"，其中可能包含我自己的关注关系
+            if (userId.equals(user.getId())){
+                continue;
+            }
             String key = RedisConstants.FEED_KEY+userId;
             stringRedisTemplate.opsForZSet().add(key,blog.getId().toString(),currentTimeMillis);
+            //收件箱只保留最新的 N 条，否则粉丝越多、时间越久，这个 ZSet 会无限膨胀
+            stringRedisTemplate.opsForZSet().removeRange(key, 0, -(RedisConstants.FEED_MAX_SIZE + 1));
         }
         // 返回id
         return Result.ok(blog.getId());
@@ -172,20 +182,42 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         String idStr = StrUtil.join(",", ids);
         List<Blog> blogs = query()
                 .in("id",ids).last("order by field(id,"+idStr+")").list();
+        //批量补全作者信息：一次 IN 查询搞定，避免"每条笔记查一次用户"的 N+1
+        fillBlogUsers(blogs);
         for (Blog blog : blogs){
-            //查询Blog有关用户
-            queryBlogUser(blog);
             //查询Blog是否被点赞
             isLike(blog);
         }
-        return Result.ok(ScrollResult.builder().offset(offset).minTime(minTime).list(blogs).build());
+        return Result.ok(ScrollResult.builder().offset(os).minTime(minTime).list(blogs).build());
     }
 
     private void queryBlogUser(Blog blog) {
-        Long userId = blog.getUserId();
-        User user = userService.getById(userId);
-        blog.setName(user.getNickName());
-        blog.setIcon(user.getIcon());
+        if (blog == null){
+            return;
+        }
+        fillBlogUsers(Collections.singletonList(blog));
+    }
+
+    /**
+     * 批量填充笔记的作者昵称与头像：先收集去重后的 userId，一次查询，再回填
+     */
+    private void fillBlogUsers(List<Blog> blogs) {
+        if (blogs == null || blogs.isEmpty()){
+            return;
+        }
+        Set<Long> userIds = blogs.stream().map(Blog::getUserId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (userIds.isEmpty()){
+            return;
+        }
+        Map<Long, User> userMap = userService.listByIds(userIds).stream()
+                .collect(Collectors.toMap(User::getId, user -> user));
+        for (Blog blog : blogs){
+            User user = userMap.get(blog.getUserId());
+            if (user != null){
+                blog.setName(user.getNickName());
+                blog.setIcon(user.getIcon());
+            }
+        }
     }
 
     private void isLike(Blog blog) {

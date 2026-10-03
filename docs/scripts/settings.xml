@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Maven settings.xml 模板 —— 放到 C:\My_App\Maven\apache-maven-3.9.9\conf\settings.xml
+  （或 C:\Users\HuiSi\.m2\settings.xml）
+
+  ★ 关键点：localRepository 必须指向 C:\My_App\LocalMaven
+    这台机器上有两个本地仓库：
+      C:\My_App\LocalMaven        -> 有 redisson，是项目实际在用的
+      C:\Users\HuiSi\.m2\repository -> 没有 redisson
+    指错了不会报错，只会把全部依赖重新下载一遍。
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0
+                              https://maven.apache.org/xsd/settings-1.0.0.xsd">
+
+  <localRepository>C:\My_App\LocalMaven</localRepository>
+
+  <mirrors>
+    <mirror>
+      <id>aliyun</id>
+      <name>Aliyun Public</name>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven.aliyun.com/repository/public</url>
+    </mirror>
+  </mirrors>
+
+  <profiles>
+    <profile>
+      <id>jdk8</id>
+      <activation>
+        <activeByDefault>true</activeByDefault>
+        <jdk>1.8</jdk>
+      </activation>
+      <properties>
+        <maven.compiler.source>1.8</maven.compiler.source>
+        <maven.compiler.target>1.8</maven.compiler.target>
+      </properties>
+    </profile>
+  </profiles>
+
+</settings>

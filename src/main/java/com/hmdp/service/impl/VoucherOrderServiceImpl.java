@@ -8,7 +8,6 @@ import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisIdWorker;
-import com.hmdp.utils.RedisLock;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -28,6 +27,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 
 /**
@@ -66,6 +66,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @PostConstruct
     private void init(){
+        //启动时就取出自己的动态代理对象：异步线程要用它调 createVoucher，否则 @Transactional 会失效
+        //放在这里而不是 seckillVoucher() 里，是为了消除"入队之后、代理赋值之前被消费者取走"的竞态
+        iVoucherOrderService = (IVoucherOrderService) AopContext.currentProxy();
         SECKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandler());
     }
 
@@ -83,27 +86,45 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             }
         }
     }
-    private void handlerVoucherOrder(VoucherOrder voucherOrder) {
+    private void handlerVoucherOrder(VoucherOrder voucherOrder) throws InterruptedException {
         Long userId = voucherOrder.getUserId();
         //获取分布式锁 集群下解决一个用户重复下单并发问题
         //Redisson提供的分布式锁
         RLock redisLock = redissonClient.getLock("lock:order:"+userId);
-        boolean isLock = redisLock.tryLock();
+        //无参 tryLock() 是"不等待、抢不到就返回 false"，会把订单直接丢掉；这里给 5 秒等待时间
+        boolean isLock = redisLock.tryLock(5, TimeUnit.SECONDS);
         //判断是否获取成功
         if (!isLock){
-            log.info("请勿重复下单");
+            log.warn("获取下单锁失败，订单被丢弃：userId={}, voucherId={}",
+                    userId, voucherOrder.getVoucherId());
+            return;
         }
         try {
             iVoucherOrderService.createVoucher(voucherOrder);
         } finally {
-            //释放锁
-            redisLock.unlock();
+            //释放锁前校验"锁是不是自己的"，避免误删别人刚抢到的锁
+            if (redisLock.isHeldByCurrentThread()) {
+                redisLock.unlock();
+            }
         }
     }
 
     @Override
     public Result seckillVoucher(Long voucherId) {
+        //先校验秒杀活动的时间窗口，不合格就不必去动 Redis 了
+        SeckillVoucher voucher = seckillVoucherService.getById(voucherId);
+        if (voucher == null){
+            return Result.fail("优惠券不存在!");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (voucher.getBeginTime().isAfter(now)){
+            return Result.fail("秒杀尚未开始!");
+        }
+        if (voucher.getEndTime().isBefore(now)){
+            return Result.fail("秒杀已经结束!");
+        }
         Long userId = UserHolder.getUser().getId();
+        //Lua 脚本保证"判库存 + 判重复 + 扣库存 + 记录用户"四步原子的
         long execute = stringRedisTemplate.execute(SECKILL_SCRIPT, Collections.emptyList(), voucherId.toString(), userId.toString());
         if (execute==1){
             return Result.fail("库存不足!");
@@ -111,16 +132,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return Result.fail("请勿重复下单!");
         }
         //TODO 后期改用RabbitMQ消息队列实现异步下单
-        //结果为0 创建并返回订单好 订单保存到阻塞队列  java提供的阻塞队列受到JVM的内存的限制 有内存溢出的风险
+        //结果为0 创建订单 订单保存到阻塞队列  java提供的阻塞队列受到JVM的内存的限制 有内存溢出的风险
         VoucherOrder voucherOrder = new VoucherOrder();
         long orderId = redisIdWorker.nextId("order");
-        voucherOrder.setVoucherId(orderId);
         voucherOrder.setUserId(userId);
         voucherOrder.setVoucherId(voucherId);
         orderTasks.add(voucherOrder);
-        //拿到动态代理对象 解决事务失效问题
-        iVoucherOrderService = (IVoucherOrderService) AopContext.currentProxy();
-        //返回订单号
+        //返回订单号（订单由后台单线程异步落库）
         return Result.ok(orderId);
     }
 
@@ -130,7 +148,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long voucherId = voucherOrder.getVoucherId();
         //查询订单表 实现一人一单
         int count = query().eq("user_id", userId).eq("voucher_id", voucherId).count();
-        if (count>0){log.info("只可购买一单!");}
+        if (count>0){
+            log.info("只可购买一单!");
+            return;
+        }
         //扣减库存
         boolean status = seckillVoucherService.update()
                 .setSql("stock = stock-1").
@@ -140,6 +161,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //创建订单
         if (!status){
             log.info("库存不足!");
+            return;
         }
         //订单写入数据库
         save(voucherOrder);
