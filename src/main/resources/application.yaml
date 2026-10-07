@@ -5,18 +5,19 @@ spring:
     name: hmdp
   datasource:
     driver-class-name: com.mysql.jdbc.Driver
-    url: jdbc:mysql://127.0.0.1:3307/hmdp?useSSL=false&serverTimezone=UTC&&allowPublicKeyRetrieval=true
-    username: root
+    url: jdbc:mysql://192.168.30.100:3306/leung?useSSL=false&serverTimezone=UTC&&allowPublicKeyRetrieval=true
+    username: leung
     password: 123
   redis:
-    host: 127.0.0.1
-    port: 6380
+    host: 192.168.30.100
+    port: 6379
     lettuce:
       pool:
         max-active: 10
         max-idle: 10
         min-idle: 1
         time-between-eviction-runs: 10s
+    password: 123456
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
 mybatis-plus:

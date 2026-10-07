@@ -14,6 +14,11 @@ public class RedisIdWorker {
     private static final int COUNT_BITS = 32;
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+    /* 
+     * 全局唯一ID生成器
+     * @param keyPrefix 键前缀
+     * @return 全局唯一ID
+     **/
     public long nextId(String keyPrefix){
         //获得时间戳
         LocalDateTime now = LocalDateTime.now();

@@ -33,9 +33,6 @@ public class ShopController {
      */
     @GetMapping("/{id}")
     public Result queryShopById(@PathVariable("id") Long id) {
-        //service 内部已经返回了 Result，这里直接透传
-        //（原来写成 Result.ok(service.queryById(id)) 会多包一层，前端拿到的是 {success,data:{success,data:...}}，
-        //  shop-detail.html 里 data.images 就会是 undefined）
         return shopService.queryById(id);
     }
 

@@ -12,14 +12,14 @@ import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
-import org.springframework.aop.framework.AopContext;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Service
-public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService {
+public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService, SmartInitializingSingleton {
 
     @Resource
     private ISeckillVoucherService seckillVoucherService;
@@ -64,11 +64,24 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private  final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
     private IVoucherOrderService iVoucherOrderService;
 
-    @PostConstruct
-    private void init(){
+    @Resource
+    private ApplicationContext applicationContext;
+
+    /**
+     * 取"自己的代理对象"这件事，不能放在 @PostConstruct 里做：
+     * AopContext.currentProxy() 读的是 AopContext 内部的 ThreadLocal，而它只在"正在通过代理调用某个方法"的
+     * 那一小段时间里才有值（由 JdkDynamicAopProxy / CglibAopProxy 在 exposeProxy=true 时塞进去）。
+     * @PostConstruct 执行时：① 本 Bean 的代理根本还没生成（代理是在 initializeBean 之后的
+     * postProcessAfterInitialization 阶段才包出来的）；② 当前线程也没有任何 AOP 调用在上下文中。
+     * 所以必然抛 IllegalStateException: Cannot find current proxy —— 即使已经配了 exposeProxy = true。
+     *
+     * 改用 afterSingletonsInstantiated()：它在所有单例都创建完成之后被调用，
+     * 此时容器里的 singleton 已经是包装好的事务代理，getBean 拿到的就是它。
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
         //启动时就取出自己的动态代理对象：异步线程要用它调 createVoucher，否则 @Transactional 会失效
-        //放在这里而不是 seckillVoucher() 里，是为了消除"入队之后、代理赋值之前被消费者取走"的竞态
-        iVoucherOrderService = (IVoucherOrderService) AopContext.currentProxy();
+        iVoucherOrderService = applicationContext.getBean(IVoucherOrderService.class);
         SECKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandler());
     }
 
@@ -131,10 +144,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }if (execute==2){
             return Result.fail("请勿重复下单!");
         }
-        //TODO 后期改用RabbitMQ消息队列实现异步下单
+        //TODO 后期改用RabbitMQ消息队列实现异步下单  改Kafka
         //结果为0 创建订单 订单保存到阻塞队列  java提供的阻塞队列受到JVM的内存的限制 有内存溢出的风险
         VoucherOrder voucherOrder = new VoucherOrder();
         long orderId = redisIdWorker.nextId("order");
+        voucherOrder.setId(orderId);
         voucherOrder.setUserId(userId);
         voucherOrder.setVoucherId(voucherId);
         orderTasks.add(voucherOrder);
