@@ -48,7 +48,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * 发送手机验证码
      */
     @Override
-    public Result sendCode(String phone, HttpSession session) {
+    public Result sendCode(String phone) {
         //校验手机号是否合法
         if (RegexUtils.isPhoneInvalid(phone)) {  //不合法返回错误信息
             log.info("发送失败");
@@ -76,7 +76,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * @param loginForm 登录参数，包含手机号、验证码；或者手机号、密码
      */
     @Override
-    public Result login(LoginFormDTO loginForm, HttpSession session) {
+    public Result login(LoginFormDTO loginForm) {
         //校验手机号是否合法
         String phone = loginForm.getPhone();
         if (RegexUtils.isPhoneInvalid(phone)) {  //不合法返回错误信息
@@ -89,7 +89,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         }
         // 2. 从redis中获取保存的验证码
         String redisCode = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + phone);
-        // 3. 判断 Session 中是否有验证码（防止验证码过期或未生成）
+        // 3. 判断 redis中是否有验证码（防止验证码过期或未生成）
         if (redisCode == null) {
             return Result.fail("验证码已过期，请重新获取");
         }
