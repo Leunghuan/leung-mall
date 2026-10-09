@@ -86,6 +86,22 @@
             <artifactId>redisson-spring-boot-starter</artifactId>
             <version>3.17.7</version> <!-- 适配Spring Boot 2.3 -->
         </dependency>
+
+        <!-- Kafka：版本交给 Boot 2.3.12 托管 → spring-kafka 2.5.14 + kafka-clients 2.5.1，不要手写版本号 -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
+
+        <!-- 监控指标 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

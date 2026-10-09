@@ -1,27 +1,62 @@
 server:
   port: 8081
+
 spring:
   application:
     name: hmdp
+
   datasource:
     driver-class-name: com.mysql.jdbc.Driver
-    url: jdbc:mysql://192.168.30.100:3306/leung?useSSL=false&serverTimezone=UTC&&allowPublicKeyRetrieval=true
-    username: leung
-    password: 123
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://192.168.30.100:3306/leung?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true}
+    username: ${SPRING_DATASOURCE_USERNAME:leung}
+    password: ${SPRING_DATASOURCE_PASSWORD:123}
+
   redis:
-    host: 192.168.30.100
-    port: 6379
+    host: ${SPRING_REDIS_HOST:192.168.30.100}
+    port: ${SPRING_REDIS_PORT:6379}
+    password: ${SPRING_REDIS_PASSWORD:123456}
     lettuce:
       pool:
         max-active: 10
         max-idle: 10
         min-idle: 1
         time-between-eviction-runs: 10s
-    password: 123456
+
+  kafka:
+    # 宿主机走 EXTERNAL listener，写 9092 会"连得上但发消息一直超时"
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:192.168.30.100:29092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        # 幂等生产者。开了它之后客户端会把 retries 自动设为 MAX_VALUE，
+        # 所以这里不要再手写 retries，也不要设 max.in.flight.requests.per.connection=1（那只是掉吞吐）
+        enable.idempotence: true
+    consumer:
+      group-id: leung-order-consumer
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      # 必须 earliest：默认 latest 会在消费组第一次连上时跳过已有消息，"重启不丢单"就测不出来了
+      auto-offset-reset: earliest
+      max-poll-records: 50
+    listener:
+      ack-mode: manual_immediate
+      concurrency: 3
+
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
+
 mybatis-plus:
   type-aliases-package: com.hmdp.entity # 别名扫描包
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+
 logging:
   level:
     com.hmdp: debug
