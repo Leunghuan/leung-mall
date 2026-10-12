@@ -3,6 +3,9 @@
 --
 -- 执行顺序：先跑第 0 节的前置检查，确认没有重复数据，再执行第 1~4 节。
 --
+-- 三处 ALTER 都写成幂等（查 INFORMATION_SCHEMA 再 PREPARE 执行），重复跑不会报错 ——
+-- MySQL 8 没有 ADD COLUMN / ADD INDEX IF NOT EXISTS，那是 MariaDB 的语法。
+--
 -- 三处与原改造方案不同（照抄原方案会报错）：
 --   ① 原方案要 ADD COLUMN status —— 表里已经有 status
 --      （tinyint NOT NULL DEFAULT 1，语义：1未支付 2已支付 3已核销 4已取消 5退款中 6已退款）
@@ -25,8 +28,13 @@ SHOW CREATE TABLE tb_voucher_order;
 -- ---------------------------------------------------------------- 1. 一人一单的最终约束
 -- v1 缺失的最关键约束：Kafka 是 at-least-once，重复消费必然发生，
 -- 唯一索引是最后一道闸门（应用层的 count() 查询只是"乐观判断"）
-ALTER TABLE tb_voucher_order
-    ADD UNIQUE KEY uk_user_voucher (user_id, voucher_id);
+SET @exists := (SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tb_voucher_order'
+                  AND INDEX_NAME = 'uk_user_voucher');
+SET @ddl := IF(@exists = 0,
+    'ALTER TABLE tb_voucher_order ADD UNIQUE KEY uk_user_voucher (user_id, voucher_id)',
+    'SELECT ''skip: uk_user_voucher already exists'' AS skipped');
+PREPARE s FROM @ddl; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- ---------------------------------------------------------------- 2. 幂等消费表
 CREATE TABLE IF NOT EXISTS tb_mq_consume_log (
@@ -54,12 +62,22 @@ CREATE TABLE IF NOT EXISTS tb_mq_dead_letter (
 
 -- ---------------------------------------------------------------- 4. 超时取消所需的支撑
 -- cancel_time 表里确实没有（pay_time / use_time / refund_time 都有，唯独缺这个）
-ALTER TABLE tb_voucher_order
-    ADD COLUMN cancel_time timestamp NULL DEFAULT NULL COMMENT '取消时间' AFTER refund_time;
+SET @exists := (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tb_voucher_order'
+                  AND COLUMN_NAME = 'cancel_time');
+SET @ddl := IF(@exists = 0,
+    'ALTER TABLE tb_voucher_order ADD COLUMN cancel_time timestamp NULL DEFAULT NULL COMMENT ''取消时间'' AFTER refund_time',
+    'SELECT ''skip: cancel_time already exists'' AS skipped');
+PREPARE s FROM @ddl; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- 超时扫表靠这个索引：WHERE status = 1 AND create_time < ?
-ALTER TABLE tb_voucher_order
-    ADD KEY idx_status_create (status, create_time);
+SET @exists := (SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tb_voucher_order'
+                  AND INDEX_NAME = 'idx_status_create');
+SET @ddl := IF(@exists = 0,
+    'ALTER TABLE tb_voucher_order ADD KEY idx_status_create (status, create_time)',
+    'SELECT ''skip: idx_status_create already exists'' AS skipped');
+PREPARE s FROM @ddl; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- ---------------------------------------------------------------- 5. 验收
 SHOW INDEX FROM tb_voucher_order;
@@ -70,6 +88,7 @@ SELECT COUNT(*) FROM tb_mq_dead_letter;
 
 -- ============================================================================
 -- 回滚（万一唯一索引导致插入失败时用）
+-- 这几条是低频手工操作，没做幂等
 -- ============================================================================
 -- ALTER TABLE tb_voucher_order DROP INDEX uk_user_voucher;
 -- ALTER TABLE tb_voucher_order DROP INDEX idx_status_create;
