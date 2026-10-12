@@ -11,7 +11,12 @@ import java.time.LocalDateTime;
 public class MyMetaObjectHandler implements MetaObjectHandler {
     @Override
     public void insertFill(MetaObject metaObject) {
-        strictInsertFill(metaObject, "createTime", LocalDateTime.class, LocalDateTime.now());
+        LocalDateTime now = LocalDateTime.now();
+        strictInsertFill(metaObject, "createTime", LocalDateTime.class, now);
+        // update_time is NOT NULL in MySQL 8 (explicit_defaults_for_timestamp=ON),
+        // and strictUpdateFill only runs on UPDATE. Without this line every INSERT
+        // binds update_time = null and fails with error 1048.
+        strictInsertFill(metaObject, "updateTime", LocalDateTime.class, now);
     }
     @Override
     public void updateFill(MetaObject metaObject) {
