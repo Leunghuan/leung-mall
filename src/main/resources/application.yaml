@@ -48,6 +48,14 @@ spring:
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
 
+  task:
+    scheduling:
+      # 默认是单线程，扫单和对账会互相排队。扫单那条同步发消息最多能占住线程几十分钟，
+      # 期间对账完全停摆 —— 而它恰恰是对账最该干活的时候。给两个任务各一根线程。
+      pool:
+        size: 2
+      thread-name-prefix: hmdp-sched-
+
 mybatis-plus:
   type-aliases-package: com.hmdp.entity # 别名扫描包
 
