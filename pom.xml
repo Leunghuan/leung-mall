@@ -8,11 +8,11 @@
         <version>2.3.12.RELEASE</version>
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
-    <groupId>com.hmdp</groupId>
-    <artifactId>hm-dianping</artifactId>
+    <groupId>com.leung</groupId>
+    <artifactId>leung-mall</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>hm-dianping</name>
-    <description>Demo project for Spring Boot</description>
+    <name>leung-mall</name>
+    <description>本地生活服务后端：Redis 缓存与秒杀、Kafka 异步下单、对账与死信重投</description>
     <properties>
         <java.version>1.8</java.version>
     </properties>

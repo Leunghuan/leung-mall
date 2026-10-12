@@ -3,7 +3,7 @@ server:
 
 spring:
   application:
-    name: hmdp
+    name: leung-mall
 
   datasource:
     driver-class-name: com.mysql.jdbc.Driver
@@ -54,10 +54,10 @@ spring:
       # 期间对账完全停摆 —— 而它恰恰是对账最该干活的时候。给两个任务各一根线程。
       pool:
         size: 2
-      thread-name-prefix: hmdp-sched-
+      thread-name-prefix: leung-sched-
 
 mybatis-plus:
-  type-aliases-package: com.hmdp.entity # 别名扫描包
+  type-aliases-package: com.leung.entity # 别名扫描包
 
 management:
   endpoints:
@@ -67,8 +67,10 @@ management:
 
 logging:
   level:
-    com.hmdp: debug
+    com.leung: debug
 
-hmdp:
+leung:
   # 死信重投接口 /admin/mq/replay/{id} 的令牌，请求头 X-Admin-Token
-  admin-token: ${HMDP_ADMIN_TOKEN:changeme}
+  admin-token: ${LEUNG_ADMIN_TOKEN:changeme}
+  # 图片落盘目录，必须是前端能访问到的静态资源目录（nginx 里 root html/hmdp 的那个 imgs）
+  image-dir: ${LEUNG_IMAGE_DIR:C:/Users/HuiSi/Desktop/HeiMaDIanPing/nginx-1.18.0/html/hmdp/imgs}
