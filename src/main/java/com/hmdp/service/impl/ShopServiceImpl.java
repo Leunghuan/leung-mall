@@ -1,6 +1,5 @@
 package com.hmdp.service.impl;
 
-import cn.hutool.core.util.BooleanUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -9,15 +8,15 @@ import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.utils.ILock;
 import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.RedisLock;
 import com.hmdp.utils.SystemConstants;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,13 +42,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     private static final Random random = new Random();
 
-    /** 释放锁的 Lua 脚本：比较持有者与删除必须是原子的一步 */
-    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT;
-    static {
-        UNLOCK_SCRIPT = new DefaultRedisScript<>();
-        UNLOCK_SCRIPT.setLocation(new ClassPathResource("unlock.lua"));
-        UNLOCK_SCRIPT.setResultType(Long.class);
-    }
     @Override
     public Result queryById(Long id) {
         //1.查询redis中是否已经缓存（先读缓存，命中直接返回，避免打到数据库）
@@ -58,12 +50,11 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         //2.命中空字符串：说明之前查过、数据库里确实没有，直接返回，防止缓存穿透
         if (shopJson != null){return Result.fail("店铺信息不存在");}
         //3.缓存未命中，需要重建：用"每店铺一把互斥锁"保证只有一个线程去查数据库，防止缓存击穿
-        String lockKey = RedisConstants.LOCK_SHOP_KEY + id;
-        String lockValue = null;
+        //   用轻量锁而不是 Redisson：竞争不激烈、持锁短，锁提前过期的后果只是多查一次库
+        ILock lock = new RedisLock(RedisConstants.LOCK_SHOP_KEY + id, stringRedisTemplate);
         Shop shop = null;
         try {
-            lockValue = tryLock(lockKey);
-            if (lockValue == null){
+            if (!lock.tryLock(RedisConstants.LOCK_SHOP_TTL)){
                 //没抢到锁：说明别人正在重建缓存，短暂等待后重试一次（用循环，不用递归，避免栈增长）
                 Thread.sleep(50);
                 return queryById(id);
@@ -88,29 +79,9 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             throw new RuntimeException(e);
         } finally {
             //只释放自己加的锁
-            unlock(lockKey, lockValue);
+            lock.unlock();
         }
         return Result.ok(shop);
-    }
-
-    /**
-     * 尝试获取互斥锁，返回锁的持有者标识；返回 null 表示没抢到
-     */
-    private String tryLock(String key){
-        String value = UUID.randomUUID().toString();
-        Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, value, RedisConstants.LOCK_SHOP_TTL, TimeUnit.SECONDS);
-        return BooleanUtil.isTrue(flag) ? value : null;
-    }
-
-    /**
-     * 释放锁：用 Lua 脚本把"比较持有者"和"删除"合成一个原子操作
-     * 否则 GET 之后、DEL 之前的空档里，锁可能已经过期并被别的线程重新持有，DEL 就会误删别人的锁
-     */
-    private void unlock(String key, String value){
-        if (value == null){
-            return;
-        }
-        stringRedisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), value);
     }
 
     @Override

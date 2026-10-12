@@ -60,3 +60,7 @@ management:
 logging:
   level:
     com.hmdp: debug
+
+hmdp:
+  # 死信重投接口 /admin/mq/replay/{id} 的令牌，请求头 X-Admin-Token
+  admin-token: ${HMDP_ADMIN_TOKEN:changeme}

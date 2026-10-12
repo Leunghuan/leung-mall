@@ -18,6 +18,18 @@ public class RedisConstants {
 
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
     public static final Long SECKILL_STOCK_TTL = 60L;
+    /** 秒杀预占台账：Hash，userId -> orderId。对账 Job 靠它比对 DB */
+    public static final String SECKILL_ORDER_KEY = "seckill:order:";
+    /** 台账 TTL（秒）。要长于对账周期，也要覆盖整个活动时长 */
+    public static final Long SECKILL_ORDER_TTL = 24 * 60 * 60L;
+
+    /** 同一用户的下单串行锁，拼 userId */
+    public static final String LOCK_ORDER_KEY = "lock:order:";
+    /** 超时扫单的分布式锁：多实例下只让一个实例扫 */
+    public static final String LOCK_ORDER_TIMEOUT_KEY = "lock:order-timeout";
+    /** 对账 Job 的分布式锁 */
+    public static final String LOCK_RECONCILE_KEY = "lock:reconcile";
+
     public static final String BLOG_LIKED_KEY = "blog:liked:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
@@ -27,4 +39,14 @@ public class RedisConstants {
     public static final String LOGIN_CODE_LIMIT_KEY = "login:code:limit:";
     public static final Long LOGIN_CODE_LIMIT_TTL = 60L;
     public static final int FEED_MAX_SIZE = 1000;
+
+    /** seckill:stock:{voucherId} */
+    public static String seckillStockKey(Long voucherId) {
+        return SECKILL_STOCK_KEY + voucherId;
+    }
+
+    /** seckill:order:{voucherId} */
+    public static String seckillOrderKey(Long voucherId) {
+        return SECKILL_ORDER_KEY + voucherId;
+    }
 }
