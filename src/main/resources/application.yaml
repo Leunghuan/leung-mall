@@ -7,7 +7,13 @@ spring:
 
   datasource:
     driver-class-name: com.mysql.jdbc.Driver
-    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://192.168.30.100:3306/leung?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true}
+    # 不要再写 serverTimezone=UTC。虚拟机和 MySQL 本身就跑在 UTC（@@time_zone = SYSTEM），
+    # 而宿主机 JVM 是 Asia/Shanghai；把驱动强行按 UTC 解释时间戳，会让
+    # "Java 侧的时间" 和 "DB 里存的时间" 相差 8 小时。
+    # 曾经因此出过一个真 Bug：OrderTimeoutTask 用 LocalDateTime.now() 减 15 分钟去比
+    # create_time，结果刚下的单立刻被判超时取消。现在超时判断已改为 DB 侧 NOW()，
+    # 这里再去掉强制时区，两层一起堵住同类问题。
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://192.168.30.100:3306/leung?useSSL=false&allowPublicKeyRetrieval=true}
     username: ${SPRING_DATASOURCE_USERNAME:leung}
     password: ${SPRING_DATASOURCE_PASSWORD:123}
 

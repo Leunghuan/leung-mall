@@ -9,6 +9,7 @@ import com.leung.mapper.MqDeadLetterMapper;
 import com.leung.mq.OrderMessageProducer;
 import com.leung.task.ReconcileTask;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,14 +32,26 @@ public class AdminMqController {
     private MqDeadLetterMapper deadLetterMapper;
     @Resource
     private OrderMessageProducer producer;
+
+    /**
+     * 用 ObjectProvider 而不是 @Resource 直接注入。
+     *
+     * <p>ReconcileTask 带 {@code @ConditionalOnProperty(leung.task.enabled)}，压测时会被关掉；
+     * 直接注入会让整个 Controller（连同死信重投接口）创建失败，应用直接起不来。
+     * 这里是"能拿到就调，拿不到就明说"，所以压测期间死信重投照常可用，只有手动对账返回提示。
+     */
     @Resource
-    private ReconcileTask reconcileTask;
+    private ObjectProvider<ReconcileTask> reconcileTaskProvider;
 
     /** 手动触发一次对账。定时任务 5 分钟一轮，运维不想等；内部自己加锁，不会和定时那轮撞车 */
     @PostMapping("/reconcile")
     public Result reconcile(@RequestHeader(value = "X-Admin-Token", required = false) String token) {
         if (!adminToken.equals(token)) {
             return Result.fail("无权访问");
+        }
+        ReconcileTask reconcileTask = reconcileTaskProvider.getIfAvailable();
+        if (reconcileTask == null) {
+            return Result.fail("对账任务已被 leung.task.enabled=false 关闭");
         }
         reconcileTask.reconcile();
         return Result.ok("对账已执行，看日志里的 对账 行");
