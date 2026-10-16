@@ -71,8 +71,16 @@ public class UserController {
 
     @GetMapping("/me")
     public Result me(){
-        //获取当前登录用户并返回
-        return Result.ok(UserHolder.getUser());
+        // UserHolder 里只有 id，这里按 id 回查补回完整信息
+        UserDTO cached = UserHolder.getUser();
+        if (cached == null) {
+            return Result.ok();
+        }
+        User user = userService.getById(cached.getId());
+        if (user == null) {
+            return Result.ok(cached);
+        }
+        return Result.ok(BeanUtil.copyProperties(user, UserDTO.class));
     }
 
     @GetMapping("/info/{id}")

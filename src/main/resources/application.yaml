@@ -73,7 +73,8 @@ management:
 
 logging:
   level:
-    com.leung: debug
+    # 不要开 debug：MyBatis 每条 SQL 打 3 行，实测能把查询耗时从 11ms 抬到 29ms
+    com.leung: info
 
 leung:
   # 死信重投接口 /admin/mq/replay/{id} 的令牌，请求头 X-Admin-Token

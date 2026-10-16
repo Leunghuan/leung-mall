@@ -1,6 +1,7 @@
 package com.leung.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.leung.config.VoucherCache;
 import com.leung.constant.KafkaTopics;
 import com.leung.dto.Result;
 import com.leung.dto.mq.OrderCreatedMessage;
@@ -48,6 +49,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private ISeckillVoucherService seckillVoucherService;
     @Resource
+    private VoucherCache voucherCache;
+    @Resource
     private RedisIdWorker redisIdWorker;
     @Resource
     private StringRedisTemplate stringRedisTemplate;
@@ -66,8 +69,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Override
     public Result seckillVoucher(Long voucherId) {
-        //先校验秒杀活动的时间窗口，不合格就不必去动 Redis 了
-        SeckillVoucher voucher = seckillVoucherService.getById(voucherId);
+        //先校验秒杀活动的时间窗口，不合格就不必去动 Redis 了。券信息走本地缓存，不再每请求打 MySQL
+        SeckillVoucher voucher = voucherCache.get(voucherId);
         if (voucher == null){
             return Result.fail("优惠券不存在!");
         }
