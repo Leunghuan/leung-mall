@@ -12,6 +12,7 @@ import com.leung.utils.ILock;
 import com.leung.utils.RedisConstants;
 import com.leung.utils.RedisLock;
 import com.leung.utils.SystemConstants;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
@@ -33,53 +34,94 @@ import java.util.concurrent.TimeUnit;
  * </p>
  *
  */
+@Slf4j
 @Service
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
     private static final Random random = new Random();
+    /** 抢锁最多尝试次数 */
+    private static final int MAX_SPIN = 5;
+    /** 退避基数与单次上限（ms） */
+    private static final long SPIN_BASE_MS = 20L;
+    private static final long SPIN_MAX_MS = 200L;
 
     @Override
     public Result queryById(Long id) {
-        //1.查询redis中是否已经缓存（先读缓存，命中直接返回，避免打到数据库）
-        String shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
+        final String cacheKey = RedisConstants.CACHE_SHOP_KEY + id;
+        //1.读缓存，命中直接返回
+        String shopJson = stringRedisTemplate.opsForValue().get(cacheKey);
         if (StrUtil.isNotBlank(shopJson)){return Result.ok(JSONUtil.toBean(shopJson,Shop.class));}
-        //2.命中空字符串：说明之前查过、数据库里确实没有，直接返回，防止缓存穿透
+        //2.空值缓存：数据库里确实没有，防穿透
         if (shopJson != null){return Result.fail("店铺信息不存在");}
-        //3.缓存未命中，需要重建：用"每店铺一把互斥锁"保证只有一个线程去查数据库，防止缓存击穿
-        //   用轻量锁而不是 Redisson：竞争不激烈、持锁短，锁提前过期的后果只是多查一次库
+
+        //3.自旋抢锁重建（有界，不递归）
         ILock lock = new RedisLock(RedisConstants.LOCK_SHOP_KEY + id, stringRedisTemplate);
-        Shop shop = null;
+        boolean locked = false;
         try {
-            if (!lock.tryLock(RedisConstants.LOCK_SHOP_TTL)){
-                //没抢到锁：说明别人正在重建缓存，短暂等待后重试一次（用循环，不用递归，避免栈增长）
-                Thread.sleep(50);
-                return queryById(id);
+            for (int i = 0; i < MAX_SPIN; i++) {
+                if (lock.tryLock(RedisConstants.LOCK_SHOP_TTL)) {
+                    locked = true;
+                    break;
+                }
+                //抢不到说明别人正在重建：退避后再试，期间对方可能已经写好
+                if (!backoff(i)) {
+                    throw new IllegalStateException("等待重建缓存时被中断");
+                }
+                String again = stringRedisTemplate.opsForValue().get(cacheKey);
+                if (StrUtil.isNotBlank(again)) {
+                    return Result.ok(JSONUtil.toBean(again, Shop.class));
+                }
+                if (again != null) {
+                    return Result.fail("店铺信息不存在");
+                }
             }
-            //4.拿到锁的线程去查数据库（双重检查：可能别人刚重建完）
-            shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
+
+            if (!locked) {
+                //4.自旋耗尽：可用性优先，直查数据库（不写缓存，避免并发回填）
+                log.warn("重建缓存抢锁失败，降级直查数据库：shopId={}", id);
+                Shop shop = getById(id);
+                return shop == null ? Result.fail("店铺不存在") : Result.ok(shop);
+            }
+
+            //5.持锁：双重检查 -> 查库 -> 回填
+            shopJson = stringRedisTemplate.opsForValue().get(cacheKey);
             if (StrUtil.isNotBlank(shopJson)){
                 return Result.ok(JSONUtil.toBean(shopJson, Shop.class));
             }
-            shop = getById(id);
-            //5.数据库里也不存在：把空值写进缓存（TTL 短一些），下次同样的请求就直接被挡在缓存层
+            if (shopJson != null){
+                return Result.fail("店铺信息不存在");
+            }
+            Shop shop = getById(id);
+            //数据库里也不存在：写空值（TTL 短），下次请求挡在缓存层
             if (shop == null){
-                stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id,"",RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
+                stringRedisTemplate.opsForValue().set(cacheKey,"",RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
                 return Result.fail("店铺不存在");
             }
-            //6.数据库里存在：写入缓存，TTL 加随机值，避免大批 key 同时过期造成缓存雪崩
+            //TTL 加随机值，避免大批 key 同时过期造成雪崩
             int randomTime = random.nextInt(5);
-            stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id,JSONUtil.toJsonStr(shop),RedisConstants.CACHE_SHOP_TTL+randomTime, TimeUnit.MINUTES);
-        } catch (InterruptedException e) {
-            //恢复中断标记，避免吞掉中断信号
-            Thread.currentThread().interrupt();
-            throw new RuntimeException(e);
+            stringRedisTemplate.opsForValue().set(cacheKey, JSONUtil.toJsonStr(shop),
+                    RedisConstants.CACHE_SHOP_TTL + randomTime, TimeUnit.MINUTES);
+            return Result.ok(shop);
         } finally {
-            //只释放自己加的锁
-            lock.unlock();
+            //只释放自己真正拿到的锁
+            if (locked) {
+                lock.unlock();
+            }
         }
-        return Result.ok(shop);
+    }
+
+    /** 指数退避 20/40/80/160/200ms；被中断返回 false */
+    private boolean backoff(int attempt) {
+        long ms = Math.min(SPIN_BASE_MS << Math.min(attempt, 4), SPIN_MAX_MS);
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     @Override
