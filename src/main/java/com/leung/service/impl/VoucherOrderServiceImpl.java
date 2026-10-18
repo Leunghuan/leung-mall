@@ -1,6 +1,7 @@
 package com.leung.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.leung.config.SeckillMetrics;
 import com.leung.config.VoucherCache;
 import com.leung.constant.KafkaTopics;
 import com.leung.dto.Result;
@@ -15,6 +16,7 @@ import com.leung.service.ISeckillVoucherService;
 import com.leung.service.IVoucherOrderService;
 import com.leung.utils.RedisConstants;
 import com.leung.utils.RedisIdWorker;
+import com.leung.utils.TraceId;
 import com.leung.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
@@ -58,6 +60,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private OrderMessageProducer orderMessageProducer;
     @Resource
     private MqConsumeLogMapper consumeLogMapper;
+    @Resource
+    private SeckillMetrics seckillMetrics;
 
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
     static {
@@ -72,13 +76,16 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //先校验秒杀活动的时间窗口，不合格就不必去动 Redis 了。券信息走本地缓存，不再每请求打 MySQL
         SeckillVoucher voucher = voucherCache.get(voucherId);
         if (voucher == null){
+            seckillMetrics.count(SeckillMetrics.NOT_FOUND);
             return Result.fail("优惠券不存在!");
         }
         LocalDateTime now = LocalDateTime.now();
         if (voucher.getBeginTime().isAfter(now)){
+            seckillMetrics.count(SeckillMetrics.NOT_STARTED);
             return Result.fail("秒杀尚未开始!");
         }
         if (voucher.getEndTime().isBefore(now)){
+            seckillMetrics.count(SeckillMetrics.ENDED);
             return Result.fail("秒杀已经结束!");
         }
         Long userId = UserHolder.getUser().getId();
@@ -95,21 +102,26 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 String.valueOf(RedisConstants.SECKILL_ORDER_TTL));
 
         if (r == null) {
+            seckillMetrics.count(SeckillMetrics.BUSY);
             return Result.fail("系统繁忙，请重试");
         }
         if (r == 1){
+            seckillMetrics.count(SeckillMetrics.SOLD_OUT);
             return Result.fail("库存不足!");
         }
         if (r == 2){
+            seckillMetrics.count(SeckillMetrics.DUPLICATE);
             return Result.fail("请勿重复下单!");
         }
+        seckillMetrics.count(SeckillMetrics.SUCCESS);
 
-        //和 v1 的分界：不再往 JVM 阻塞队列里塞，改成发事件（队列在堆里，重启就丢、也没法扩容）
+        //traceId 跟消息走：消费者在另一个线程，ThreadLocal 带不过去
         orderMessageProducer.sendCreated(OrderCreatedMessage.builder()
                 .orderId(orderId)
                 .userId(userId)
                 .voucherId(voucherId)
                 .createTime(System.currentTimeMillis())
+                .traceId(TraceId.current())
                 .build());
 
         //返回订单号（订单由消费者异步落库）

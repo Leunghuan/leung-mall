@@ -3,6 +3,7 @@ package com.leung.controller;
 
 import com.leung.dto.Result;
 import com.leung.service.IVoucherOrderService;
+import com.leung.utils.Params;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,6 +24,7 @@ public class VoucherOrderController {
     private IVoucherOrderService voucherOrderService;
     @PostMapping("seckill/{id}")
     public Result seckillVoucher(@PathVariable("id") Long voucherId) {
-        return voucherOrderService.seckillVoucher(voucherId);
+        // 非法入参不进业务层，避免拿 0/负数去查库、拼 Redis key
+        return voucherOrderService.seckillVoucher(Params.positive(voucherId, "券 id"));
     }
 }

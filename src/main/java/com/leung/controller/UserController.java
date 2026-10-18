@@ -9,6 +9,7 @@ import com.leung.entity.User;
 import com.leung.entity.UserInfo;
 import com.leung.service.IUserInfoService;
 import com.leung.service.IUserService;
+import com.leung.utils.Params;
 import com.leung.utils.RedisConstants;
 import com.leung.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
@@ -43,7 +44,9 @@ public class UserController {
      */
     @PostMapping("code")
     public Result sendCode(@RequestParam("phone") String phone) {
-        log.info("发送手机验证码:{}",phone);
+        // 格式错就别往下走：发短信有成本，Redis 限流标记还会白占一分钟
+        Params.phone(phone);
+        log.info("发送手机验证码:{}", phone);
         return userService.sendCode(phone);
     }
 
@@ -53,6 +56,8 @@ public class UserController {
      */
     @PostMapping("/login")
     public Result login(@RequestBody LoginFormDTO loginForm){
+        Params.notNull(loginForm, "登录参数");
+        Params.phone(loginForm.getPhone());
         return userService.login(loginForm);
     }
 

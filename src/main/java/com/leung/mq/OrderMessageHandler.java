@@ -5,6 +5,7 @@ import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.dto.mq.OrderDlqMessage;
 import com.leung.service.IVoucherOrderService;
 import com.leung.utils.RedisConstants;
+import com.leung.utils.TraceId;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
@@ -48,8 +49,24 @@ public class OrderMessageHandler {
     /**
      * @param sourceTopic 这条消息是从哪个 topic 来的，进死信时要记下来
      */
+    /**
+     * 入口：先把 traceId 从消息体接回当前线程，再处理。
+     * 消费线程是复用的，用完必须清，否则会串到下一条消息。
+     */
     public void handle(String payload, Acknowledgment ack, String sourceTopic) {
         OrderCreatedMessage msg = parse(payload);
+        // traceId 是后加的字段，历史消息里是 null，补一个新的让消费链路自己也能串起来
+        String traceId = (msg == null || msg.getTraceId() == null || msg.getTraceId().isEmpty())
+                ? TraceId.newId() : msg.getTraceId();
+        TraceId.set(traceId);
+        try {
+            process(msg, payload, ack, sourceTopic);
+        } finally {
+            TraceId.clear();
+        }
+    }
+
+    private void process(OrderCreatedMessage msg, String payload, Acknowledgment ack, String sourceTopic) {
 
         // 关键字段缺失：消息体坏了，重试无意义，直接进死信
         if (msg == null || msg.getOrderId() == null || msg.getUserId() == null || msg.getVoucherId() == null) {
