@@ -103,6 +103,20 @@
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
+        <!-- 接口文档：knife4j 3.0.2 走 springfox 3.0.0（Swagger2 规范），对应 Boot 2.3；
+             4.x 用的是 springdoc，版本对不上，别升 -->
+        <dependency>
+            <groupId>com.github.xiaoymin</groupId>
+            <artifactId>knife4j-spring-boot-starter</artifactId>
+            <version>3.0.2</version>
+        </dependency>
+        <!-- springfox 要 commons-lang3，Boot 2.3 BOM 指定 3.10 而本地仓库没有；3.12 向下兼容 -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+            <version>3.12.0</version>
+        </dependency>
+
         <!-- caffeine 必须 2.x：3.x 是 Java 11 字节码，JDK8 下会 UnsupportedClassVersionError -->
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>

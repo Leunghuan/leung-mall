@@ -24,6 +24,13 @@ public class MvcConfig implements WebMvcConfigurer {
             // 容器把 404/405 转发到 /error，再拦一次就变成 401；actuator 不能被登录拦住
             "/error",
             "/actuator/**",
+            // 接口文档：/doc.html 及其元数据接口都不需要登录
+            "/doc.html",
+            "/webjars/**",
+            "/swagger-resources/**",
+            "/v2/api-docs",
+            "/v3/api-docs/**",
+            "/favicon.ico",
             // 运维接口（死信重投），用 X-Admin-Token 自己鉴权，不走登录拦截器
             "/admin/**"
     };
