@@ -11,6 +11,12 @@ public class RedisConstants {
 
     public static final Long CACHE_SHOP_TTL = 30L;
     public static final Long CACHE_SHOP_TYPE_TTL = 30L;
+    /** 逻辑过期：店铺类型缓存多久算“该刷新了”（分钟） */
+    public static final Long CACHE_SHOP_TYPE_LOGICAL_TTL = 30L;
+    /** 逻辑过期的物理 TTL（小时）：只做兜底清理，必须远大于逻辑过期，否则 key 消失就退回并发回源 */
+    public static final Long CACHE_SHOP_TYPE_PHYSICAL_TTL = 24L;
+    /** 逻辑过期重建锁。注意 RedisLock 会再拼一层 "lock:"，所以这里不写 lock: 前缀 */
+    public static final String LOCK_SHOP_TYPE_BUILD_KEY = "shop:type:build";
     public static final String CACHE_SHOP_KEY = "cache:shop:";
     public static final String CACHE_SHOP_TYPE_KEY = "cache:shop:type:";
     public static final String LOCK_SHOP_KEY = "lock:shop:";
