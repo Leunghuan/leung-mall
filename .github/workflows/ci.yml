@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '8'
+          distribution: 'temurin'
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-m2-
+
+      # 唯一的测试是 @SpringBootTest，加载上下文就要连 MySQL/Redis/Kafka；
+      # CI runner 上没有这些服务，所以跳过。绿标只代表"能编译、能打包"。
+      - run: mvn -B -DskipTests package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leung-mall-jar
+          path: target/*.jar

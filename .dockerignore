@@ -1,0 +1,12 @@
+# 别写 target/ —— 那会把要 COPY 的 jar 一起排除，构建时报 COPY failed: no source files
+.git
+.idea
+.vscode
+notes
+src
+*.md
+target/classes
+target/test-classes
+target/generated-sources
+target/maven-status
+target/generated-test-sources

@@ -1,0 +1,116 @@
+# 交付形态：一条命令起全栈（干净环境用）
+#
+#   docker compose --profile full up -d
+#
+# app 默认不启（profiles: full），所以 `docker compose up -d` 仍然只是"起三个中间件"，
+# 和之前的用法一致；回退只需 `docker compose --profile full down`。
+#
+# ⚠️ 在当前这台虚拟机上先别用这份起 kafka：那边的 kafka 已经是 3 broker
+#    （29092/29093/29094），换成下面这个单节点定义会重建容器、破坏那个集群。
+#    过渡期请用 docker-compose.hostnet.yml（不动现有中间件）。
+#
+# ⚠️ compose 的项目名默认取目录名。换目录 = 换一套空数据卷。
+#    要复用已有数据，就在原目录（/opt/leung）执行，或设 COMPOSE_PROJECT_NAME=leung。
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: leung-mysql
+    restart: unless-stopped
+    command:
+      - --mysql-native-password=ON
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: "123"
+      MYSQL_DATABASE: leung
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p123"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    container_name: leung-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "123456"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "123456", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: leung-kafka
+    restart: unless-stopped
+    ports:
+      - "29092:29092" # 只留给宿主机上的客户端调试
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      # app 在容器里 → 连 kafka:9092；宿主机客户端 → 连 HOST_IP:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://${HOST_IP:-127.0.0.1}:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # 6G 的 VM 上不给上限，Kafka 默认会按内存比例吃堆；显式钉死更可控
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data # 不加就是"重建容器丢 topic 与位点"
+    healthcheck:
+      # 不要用 kafka-topics.sh 探活：它每次都起一个 JVM。2 核 VM 上会形成"探针风暴"
+      # （上一个还没退、下一个又起），实测把 kafka CPU 顶到 98%，连 app 的 HTTP 都被
+      # 饿死（curl 20 秒收不到一个字节）。这里只探端口，broker 开始监听就够做启动排序。
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  app:
+    build: .
+    container_name: leung-app
+    restart: unless-stopped
+    profiles: ["full"]
+    ports:
+      - "8081:8081"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/leung?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: leung
+      SPRING_DATASOURCE_PASSWORD: "123"
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PASSWORD: "123456"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    healthcheck:
+      # /dev/tcp 是 bash 语法，而 CMD-SHELL 用的是 /bin/sh（dash）→ 永远失败。
+      # 必须显式调 bash。JRE 镜像里没有 curl/wget，这是最轻的探活方式。
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
+
+volumes:
+  mysql-data:
+  redis-data:
+  kafka-data:
