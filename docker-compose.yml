@@ -24,6 +24,9 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: "123"
       MYSQL_DATABASE: leung
+    # 开发调试用（Navicat / DataGrip 直连）；只在本机 NAT 网段可见，生产部署可删掉这两行
+    ports:
+      - "3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       - ./initdb:/docker-entrypoint-initdb.d:ro
@@ -38,6 +41,9 @@ services:
     container_name: leung-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "123456"]
+    # 开发调试用（Redis GUI 直连 192.168.30.100:6379，密码 123456）；生产可删
+    ports:
+      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
