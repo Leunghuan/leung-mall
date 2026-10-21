@@ -1,5 +1,9 @@
 HELP.md
 target/
+.env
+data/
+.build-logs/
+docs/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/

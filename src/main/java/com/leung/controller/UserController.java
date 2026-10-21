@@ -2,6 +2,9 @@ package com.leung.controller;
 
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.dev33.satoken.stp.StpUtil;
+import com.leung.auth.AnonymousAccess;
+import com.leung.auth.RbacRepository;
 import com.leung.dto.LoginFormDTO;
 import com.leung.dto.Result;
 import com.leung.dto.UserDTO;
@@ -10,14 +13,11 @@ import com.leung.entity.UserInfo;
 import com.leung.service.IUserInfoService;
 import com.leung.service.IUserService;
 import com.leung.utils.Params;
-import com.leung.utils.RedisConstants;
 import com.leung.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
-import javax.servlet.http.HttpSession;
 
 /**
  * <p>
@@ -37,12 +37,13 @@ public class UserController {
     private IUserInfoService userInfoService;
 
     @Resource
-    private StringRedisTemplate stringRedisTemplate;
+    private RbacRepository rbacRepository;
 
     /**
      * 发送手机验证码
      */
     @PostMapping("code")
+    @AnonymousAccess
     public Result sendCode(@RequestParam("phone") String phone) {
         // 格式错就别往下走：发短信有成本，Redis 限流标记还会白占一分钟
         Params.phone(phone);
@@ -55,6 +56,7 @@ public class UserController {
      * @param loginForm 登录参数，包含手机号、验证码；或者手机号、密码
      */
     @PostMapping("/login")
+    @AnonymousAccess
     public Result login(@RequestBody LoginFormDTO loginForm){
         Params.notNull(loginForm, "登录参数");
         Params.phone(loginForm.getPhone());
@@ -62,15 +64,14 @@ public class UserController {
     }
 
     /**
-     * 登出功能：把当前 token 从 Redis 里删掉即可
-     * （ThreadLocal 里的用户信息由 RefreshTokenInterceptor 的 afterCompletion 统一清理）
+     * Sa-Token 会使当前令牌失效，AuthorizationInterceptor 负责清理 UserHolder。
      */
     @PostMapping("/logout")
     public Result logout(@RequestHeader(value = "authorization", required = false) String token){
         if (token == null || token.isEmpty()){
             return Result.fail("未登录");
         }
-        stringRedisTemplate.delete(RedisConstants.LOGIN_USER_KEY + token);
+        StpUtil.logout();
         return Result.ok();
     }
 
@@ -86,6 +87,15 @@ public class UserController {
             return Result.ok(cached);
         }
         return Result.ok(BeanUtil.copyProperties(user, UserDTO.class));
+    }
+
+    @GetMapping("/permissions")
+    public Result permissions() {
+        long userId = StpUtil.getLoginIdAsLong();
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("roles", rbacRepository.roles(userId));
+        result.put("permissions", rbacRepository.permissions(userId));
+        return Result.ok(result);
     }
 
     @GetMapping("/info/{id}")

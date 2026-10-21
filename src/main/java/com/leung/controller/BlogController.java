@@ -1,4 +1,5 @@
 package com.leung.controller;
+import com.leung.auth.AnonymousAccess;
 
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -51,6 +52,7 @@ public class BlogController {
     }
 
     @GetMapping("/hot")
+    @AnonymousAccess
     public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") Integer current) {
         return blogService.queryHotBlog(current);
     }

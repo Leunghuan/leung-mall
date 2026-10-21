@@ -7,7 +7,7 @@
 #
 # ⚠️ 在当前这台虚拟机上先别用这份起 kafka：那边的 kafka 已经是 3 broker
 #    （29092/29093/29094），换成下面这个单节点定义会重建容器、破坏那个集群。
-#    过渡期请用 docker-compose.hostnet.yml（不动现有中间件）。
+#    现有集群只升级应用并执行 06-rbac.sql；不要用本文件覆盖已有服务。
 #
 # ⚠️ compose 的项目名默认取目录名。换目录 = 换一套空数据卷。
 #    要复用已有数据，就在原目录（/opt/leung）执行，或设 COMPOSE_PROJECT_NAME=leung。
@@ -18,12 +18,13 @@ services:
     container_name: leung-mysql
     restart: unless-stopped
     command:
-      - --mysql-native-password=ON
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
     environment:
-      MYSQL_ROOT_PASSWORD: "123"
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: leung
+      MYSQL_USER: leung
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     # 开发调试用（Navicat / DataGrip 直连）；只在本机 NAT 网段可见，生产部署可删掉这两行
     ports:
       - "3306:3306"
@@ -31,7 +32,7 @@ services:
       - mysql-data:/var/lib/mysql
       - ./initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p123"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -40,14 +41,16 @@ services:
     image: redis:7
     container_name: leung-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "123456"]
-    # 开发调试用（Redis GUI 直连 192.168.30.100:6379，密码 123456）；生产可删
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    # 开发调试用；密码由 .env 的 REDIS_PASSWORD 提供，生产可删除端口映射
     ports:
       - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "123456", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -102,11 +105,18 @@ services:
         condition: service_healthy
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/leung?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_PROFILES_ACTIVE: dev
       SPRING_DATASOURCE_USERNAME: leung
-      SPRING_DATASOURCE_PASSWORD: "123"
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       SPRING_REDIS_HOST: redis
-      SPRING_REDIS_PASSWORD: "123456"
+      SPRING_REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      LEUNG_KAFKA_REPLICAS: 1
+      LEUNG_KAFKA_MIN_ISR: 1
+      LEUNG_BOOTSTRAP_ADMIN_PHONE: ${LEUNG_BOOTSTRAP_ADMIN_PHONE:-}
+      LEUNG_IMAGE_DIR: /app/images
+    volumes:
+      - images:/app/images
     healthcheck:
       # /dev/tcp 是 bash 语法，而 CMD-SHELL 用的是 /bin/sh（dash）→ 永远失败。
       # 必须显式调 bash。JRE 镜像里没有 curl/wget，这是最轻的探活方式。
@@ -120,3 +130,4 @@ volumes:
   mysql-data:
   redis-data:
   kafka-data:
+  images:

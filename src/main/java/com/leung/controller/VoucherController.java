@@ -2,6 +2,9 @@ package com.leung.controller;
 
 
 import com.leung.dto.Result;
+import com.leung.auth.AnonymousAccess;
+import com.leung.auth.RequirePermission;
+import com.leung.auth.AccessService;
 import com.leung.entity.Voucher;
 import com.leung.service.IVoucherService;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +23,8 @@ public class VoucherController {
 
     @Resource
     private IVoucherService voucherService;
+    @Resource
+    private AccessService accessService;
 
     /**
      * 新增普通券
@@ -27,7 +32,9 @@ public class VoucherController {
      * @return 优惠券id
      */
     @PostMapping
+    @RequirePermission("voucher:create")
     public Result addVoucher(@RequestBody Voucher voucher) {
+        accessService.requireShop(voucher.getShopId(), "voucher:create");
         voucherService.save(voucher);
         return Result.ok(voucher.getId());
     }
@@ -38,7 +45,9 @@ public class VoucherController {
      * @return 优惠券id
      */
     @PostMapping("seckill")
+    @RequirePermission("voucher:create")
     public Result addSeckillVoucher(@RequestBody Voucher voucher) {
+        accessService.requireShop(voucher.getShopId(), "voucher:create");
         voucherService.addSeckillVoucher(voucher);
         return Result.ok(voucher.getId());
     }
@@ -49,6 +58,7 @@ public class VoucherController {
      * @return 优惠券列表
      */
     @GetMapping("/list/{shopId}")
+    @AnonymousAccess
     public Result queryVoucherOfShop(@PathVariable("shopId") Long shopId) {
        return voucherService.queryVoucherOfShop(shopId);
     }

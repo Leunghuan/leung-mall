@@ -1,0 +1,5 @@
+# Cluster rehearsal: use THREE brokers and these values when creating new topics.
+leung:
+  kafka:
+    replicas: 3
+    min-insync-replicas: 2

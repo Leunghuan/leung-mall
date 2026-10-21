@@ -1,11 +1,11 @@
 package com.leung.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
+import cn.dev33.satoken.stp.StpUtil;
+import com.leung.auth.RbacRepository;
 import cn.hutool.core.util.RandomUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.leung.dto.LoginFormDTO;
 import com.leung.dto.Result;
-import com.leung.dto.UserDTO;
 import com.leung.entity.User;
 import com.leung.mapper.UserMapper;
 import com.leung.service.IUserService;
@@ -16,16 +16,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import javax.annotation.Resource;
-import javax.servlet.http.HttpSession;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 import static com.leung.utils.SystemConstants.USER_NICK_NAME_PREFIX;
@@ -42,6 +43,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private RbacRepository rbacRepository;
+    @Value("${leung.auth.log-verification-code:false}")
+    private boolean logVerificationCode;
+
+    private static final DefaultRedisScript<Long> VERIFY_CODE = new DefaultRedisScript<>();
+    static {
+        VERIFY_CODE.setLocation(new ClassPathResource("verify_code.lua"));
+        VERIFY_CODE.setResultType(Long.class);
+    }
     /**
      * 发送手机验证码
      */
@@ -66,7 +77,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY +phone,code,
                 RedisConstants.LOGIN_CODE_TTL, TimeUnit.MINUTES);
         //发送验证码
-        log.info("发送验证码成功:{}",code);
+        // 现有短信适配器只是开发环境桩实现，默认绝不记录验证码。
+        if (logVerificationCode) {
+            log.info("[仅限开发演示] 验证码：{}", code);
+        }
         return Result.ok("发送成功");
     }
     /**
@@ -85,36 +99,27 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (code == null || code.isEmpty()) {
             return Result.fail("验证码不能为空");
         }
-        // 2. 从redis中获取保存的验证码
-        String redisCode = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + phone);
-        // 3. 判断 redis中是否有验证码（防止验证码过期或未生成）
-        if (redisCode == null) {
-            return Result.fail("验证码已过期，请重新获取");
+        // 原子完成校验和消费，避免并发登录重复使用同一个验证码。
+        Long verified = stringRedisTemplate.execute(VERIFY_CODE,
+                Collections.singletonList(RedisConstants.LOGIN_CODE_KEY + phone), code);
+        if (!Long.valueOf(1).equals(verified)) {
+            return Result.fail("验证码错误或已过期");
         }
-        // 4. 使用 .equals() 方法比较字符串的内容
-        if (!redisCode.equals(code)) {
-            return Result.fail("验证码错误");
-        }
-        // 验证通过后，立即删除 Redis 中的验证码（一次性使用）
-        stringRedisTemplate.delete(RedisConstants.LOGIN_CODE_KEY + phone);
         //查询用户是否存在
         User user = query().eq("phone", phone).one();
         if(user==null){ //不存在则创建用户并保存
-            user=createUserWithPhone(phone);
+            try {
+                user = createUserWithPhone(phone);
+            } catch (DuplicateKeyException concurrentRegistration) {
+                user = query().eq("phone", phone).one();
+                if (user == null) {
+                    throw concurrentRegistration;
+                }
+            }
         }
-        //保存用户信息到redis
-        //生成并保存登录凭证token
-        String token = UUID.randomUUID().toString();
-        UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
-        Map<String, Object> userMap = BeanUtil.beanToMap(userDTO);
-        Map<String, String> stringUserMap = new HashMap<>();
-        //用 String.valueOf 之前先判空：icon 为 null 时会被存成字符串 "null"，回填后就变成昵称/头像叫 "null"
-        userMap.forEach((k, v) -> stringUserMap.put(k, v == null ? "" : v.toString()));
-        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY+token,stringUserMap);
-        //设置token有效期30min（滑动过期：每次请求由 RefreshTokenInterceptor 续期）
-        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,
-                RedisConstants.LOGIN_USER_TTL,TimeUnit.MINUTES);
-        return Result.ok(token);
+        rbacRepository.ensureUserRole(user.getId());
+        StpUtil.login(user.getId());
+        return Result.ok(StpUtil.getTokenValue());
     }
 
     @Override

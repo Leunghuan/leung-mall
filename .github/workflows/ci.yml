@@ -22,9 +22,8 @@ jobs:
           key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
           restore-keys: ${{ runner.os }}-m2-
 
-      # 唯一的测试是 @SpringBootTest，加载上下文就要连 MySQL/Redis/Kafka；
-      # CI runner 上没有这些服务，所以跳过。绿标只代表"能编译、能打包"。
-      - run: mvn -B -DskipTests package
+      # Stage 1 tests use H2 and isolated Sa-Token persistence; no middleware required.
+      - run: mvn -B clean verify
 
       - uses: actions/upload-artifact@v4
         with:

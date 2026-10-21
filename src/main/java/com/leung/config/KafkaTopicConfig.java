@@ -4,31 +4,32 @@ import com.leung.constant.KafkaTopics;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.config.TopicBuilder;
 
 /**
- * 声明 4 个 Topic，应用启动时由 KafkaAdmin 自动创建。
- *
- * <p><b>副本 3 + min.insync.replicas 2 + 生产者 acks=all</b> 这三样凑齐才是真正的"不丢"：
- * 挂一个 broker 时 ISR 还剩 2 个，写入照常；挂两个时 ISR 掉到 1，
- * 生产者会拿到 NotEnoughReplicasException —— 用可用性换持久性。
- * 少任何一样都会退化：只有 acks=all 而没有 min.insync.replicas，等于没约束。
- *
- * <p>min.insync.replicas 在 broker 侧也配了（compose 里的 KAFKA_MIN_INSYNC_REPLICAS=2）。
- * 这里再显式写一遍是为了两件事：读代码时不用去翻 broker 配置；
- * 以及哪天集群重建漏了那个环境变量，topic 自己还带着兜底。
- *
- * <p><b>边界</b>：三个 broker 跑在同一台虚拟机上，只防进程级故障，不防宿主机故障。
- * VM 挂了或磁盘坏了，三个副本一起没。真正的容灾要跨机架或跨可用区。
+ * 声明四个 Topic。dev 单节点使用 1 副本/1 ISR，cluster 演练使用 3 副本/2 ISR。
+ * 结合生产者 acks=all，在 ISR 不足时拒绝写入，不能据此承诺绝对不丢消息。
+ * 已有 Topic 的副本分配需要单独迁移，不能仅靠修改本类完成。
+ * 三个 broker 放在同一台机器上也不能防机器或磁盘整体故障。
  */
 @Configuration
 public class KafkaTopicConfig {
 
-    /** 副本数。单 broker 环境下只能是 1，那样 min.insync.replicas 就形同虚设了 */
-    private static final int REPLICAS = 3;
+    /** 副本数必须与实际 broker 部署匹配。 */
+    private final int replicas;
 
-    /** 至少要这么多个副本同步上，才允许写入。挂一个还能写，挂两个就拒 */
-    private static final String MIN_INSYNC_REPLICAS = "2";
+    /** 写入要求的最小同步副本数，不能大于副本总数。 */
+    private final int minInsyncReplicas;
+
+    public KafkaTopicConfig(@Value("${leung.kafka.replicas:3}") int replicas,
+                            @Value("${leung.kafka.min-insync-replicas:2}") int minInsyncReplicas) {
+        if (replicas < 1 || replicas > Short.MAX_VALUE || minInsyncReplicas < 1 || minInsyncReplicas > replicas) {
+            throw new IllegalArgumentException("Kafka 副本数和 min.insync.replicas 配置不合法");
+        }
+        this.replicas = replicas;
+        this.minInsyncReplicas = minInsyncReplicas;
+    }
 
     @Bean
     public NewTopic orderCreatedTopic() {
@@ -53,8 +54,8 @@ public class KafkaTopicConfig {
     private NewTopic newTopic(String name, int partitions) {
         return TopicBuilder.name(name)
                 .partitions(partitions)
-                .replicas(REPLICAS)
-                .config("min.insync.replicas", MIN_INSYNC_REPLICAS)
+                .replicas(replicas)
+                .config("min.insync.replicas", String.valueOf(minInsyncReplicas))
                 .build();
     }
 }

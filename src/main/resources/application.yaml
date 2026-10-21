@@ -6,21 +6,21 @@ spring:
     name: leung-mall
 
   datasource:
-    driver-class-name: com.mysql.jdbc.Driver
-    # 不要再写 serverTimezone=UTC。虚拟机和 MySQL 本身就跑在 UTC（@@time_zone = SYSTEM），
-    # 而宿主机 JVM 是 Asia/Shanghai；把驱动强行按 UTC 解释时间戳，会让
-    # "Java 侧的时间" 和 "DB 里存的时间" 相差 8 小时。
-    # 曾经因此出过一个真 Bug：OrderTimeoutTask 用 LocalDateTime.now() 减 15 分钟去比
-    # create_time，结果刚下的单立刻被判超时取消。现在超时判断已改为 DB 侧 NOW()，
-    # 这里再去掉强制时区，两层一起堵住同类问题。
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # Existing business code uses LocalDateTime in Asia/Shanghai. Match the JDBC
+    # connection and SQL session clock; Docker already sets the JVM to this zone.
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://192.168.30.100:3306/leung?useSSL=false&allowPublicKeyRetrieval=true}
     username: ${SPRING_DATASOURCE_USERNAME:leung}
-    password: ${SPRING_DATASOURCE_PASSWORD:123}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      connection-init-sql: "SET time_zone = '+08:00'"
+      data-source-properties:
+        connectionTimeZone: Asia/Shanghai
 
   redis:
     host: ${SPRING_REDIS_HOST:192.168.30.100}
     port: ${SPRING_REDIS_PORT:6379}
-    password: ${SPRING_REDIS_PASSWORD:123456}
+    password: ${SPRING_REDIS_PASSWORD}
     lettuce:
       pool:
         max-active: 10
@@ -54,6 +54,11 @@ spring:
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
 
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
+
   task:
     scheduling:
       # 默认是单线程，扫单和对账会互相排队。扫单那条同步发消息最多能占住线程几十分钟，
@@ -80,7 +85,27 @@ logging:
     level: "%5p [%X{traceId:-}]"
 
 leung:
-  # 死信重投接口 /admin/mq/replay/{id} 的令牌，请求头 X-Admin-Token
-  admin-token: ${LEUNG_ADMIN_TOKEN:changeme}
-  # 图片落盘目录，必须是前端能访问到的静态资源目录（nginx 里 root html/hmdp 的那个 imgs）
-  image-dir: ${LEUNG_IMAGE_DIR:C:/Users/HuiSi/Desktop/HeiMaDIanPing/nginx-1.18.0/html/hmdp/imgs}
+  # Images are served by the controlled /upload/images endpoint, including Docker volumes.
+  image-dir: ${LEUNG_IMAGE_DIR:./data/images}
+  image-max-bytes: 2097152
+  auth:
+    bootstrap-admin-phone: ${LEUNG_BOOTSTRAP_ADMIN_PHONE:}
+    log-verification-code: false
+    public-docs: false
+  kafka:
+    replicas: ${LEUNG_KAFKA_REPLICAS:3}
+    min-insync-replicas: ${LEUNG_KAFKA_MIN_ISR:2}
+
+sa-token:
+  token-name: authorization
+  timeout: 86400
+  active-timeout: 1800
+  auto-renew: true
+  is-read-cookie: false
+  is-read-body: false
+  is-read-header: true
+  is-write-header: false
+  is-concurrent: true
+  is-share: false
+  token-style: random-64
+  is-print: false

@@ -2,6 +2,9 @@ package com.leung.controller;
 
 
 import cn.hutool.core.util.StrUtil;
+import com.leung.auth.AnonymousAccess;
+import com.leung.auth.RequirePermission;
+import com.leung.auth.AccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.leung.dto.Result;
 import com.leung.entity.Shop;
@@ -23,6 +26,8 @@ public class ShopController {
 
     @Resource
     public IShopService shopService;
+    @Resource
+    private AccessService accessService;
 
     /**
      * 根据id查询商铺信息
@@ -30,6 +35,7 @@ public class ShopController {
      * @return 商铺详情数据
      */
     @GetMapping("/{id}")
+    @AnonymousAccess
     public Result queryShopById(@PathVariable("id") Long id) {
         return shopService.queryById(id);
     }
@@ -40,6 +46,7 @@ public class ShopController {
      * @return 商铺id
      */
     @PostMapping
+    @RequirePermission("shop:create")
     public Result saveShop(@RequestBody Shop shop) {
         // 写入数据库
         shopService.save(shop);
@@ -53,7 +60,9 @@ public class ShopController {
      * @return 无
      */
     @PutMapping
+    @RequirePermission("shop:update")
     public Result updateShop(@RequestBody Shop shop) {
+        accessService.requireShop(shop.getId(), "shop:update");
         // 写入数据库
         return shopService.update(shop);
     }
@@ -65,6 +74,7 @@ public class ShopController {
      * @return 商铺列表
      */
     @GetMapping("/of/type")
+    @AnonymousAccess
     public Result queryShopByType(
             @RequestParam("typeId") Integer typeId,
             @RequestParam(value = "current", defaultValue = "1") Integer current,
@@ -82,6 +92,7 @@ public class ShopController {
      * @return 商铺列表
      */
     @GetMapping("/of/name")
+    @AnonymousAccess
     public Result queryShopByName(
             @RequestParam(value = "name", required = false) String name,
             @RequestParam(value = "current", defaultValue = "1") Integer current

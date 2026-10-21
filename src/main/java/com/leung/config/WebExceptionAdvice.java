@@ -2,6 +2,14 @@ package com.leung.config;
 
 import com.leung.dto.Result;
 import com.leung.utils.TraceId;
+import cn.dev33.satoken.exception.NotLoginException;
+import cn.dev33.satoken.exception.NotPermissionException;
+import cn.dev33.satoken.exception.NotRoleException;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
@@ -23,6 +31,29 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class WebExceptionAdvice {
+
+    @ExceptionHandler(NotLoginException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public Result handleNotLogin(NotLoginException e) {
+        return Result.fail("请先登录或重新登录");
+    }
+
+    @ExceptionHandler({NotPermissionException.class, NotRoleException.class})
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public Result handleForbidden(Exception e) {
+        return Result.fail("无权访问该资源");
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Result> handleStatus(ResponseStatusException e) {
+        return ResponseEntity.status(e.getStatus()).body(Result.fail(e.getStatus().getReasonPhrase()));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public Result handleLargeUpload(MaxUploadSizeExceededException e) {
+        return Result.fail("上传文件超过大小限制");
+    }
 
     @ExceptionHandler(BusinessException.class)
     public Result handleBusiness(BusinessException e) {
@@ -61,6 +92,7 @@ public class WebExceptionAdvice {
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
     public Result handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
         return Result.fail("请求方法不支持：" + e.getMethod());
     }
