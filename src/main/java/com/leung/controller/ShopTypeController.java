@@ -1,4 +1,5 @@
 package com.leung.controller;
+import com.leung.auth.AnonymousAccess;
 
 
 import com.leung.dto.Result;
@@ -22,6 +23,7 @@ public class ShopTypeController {
     private IShopTypeService typeService;
 
     @GetMapping("list")
+    @AnonymousAccess
     public Result queryTypeList() {
         //缓存逻辑统一放在 service.get() 里，这里不要再查一次数据库（原来那次查询结果被直接丢弃了）
         return typeService.get();

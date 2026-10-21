@@ -1,12 +1,5 @@
--- 应用连接用的账号。
---
--- 必须指定 mysql_native_password：驱动是 mysql-connector-java 5.1.47，
--- 它不认 MySQL 8 默认的 caching_sha2_password，用默认插件建账号会报
--- "Unable to load authentication plugin 'caching_sha2_password'"。
---
--- 配套：compose 里 mysql 启动参数要带 --mysql-native-password=ON
--- （MySQL 8.4 默认禁用了这个插件）。
-
-CREATE USER IF NOT EXISTS 'leung'@'%' IDENTIFIED WITH mysql_native_password BY '123';
-GRANT ALL PRIVILEGES ON leung.* TO 'leung'@'%';
-FLUSH PRIVILEGES;
+-- The official MySQL entrypoint creates MYSQL_USER with MYSQL_PASSWORD and
+-- grants access to MYSQL_DATABASE before executing initdb scripts.
+-- Connector/J 8.0.33 supports caching_sha2_password; no fixed SQL password or
+-- deprecated mysql_native_password plugin is needed for a new installation.
+SELECT 'Application account is managed by MYSQL_USER / MYSQL_PASSWORD' AS account_setup;

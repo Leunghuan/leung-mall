@@ -1,0 +1,8 @@
+# Activate explicitly: SPRING_PROFILES_ACTIVE=dev. Passwords still come from the environment.
+leung:
+  auth:
+    log-verification-code: true
+    public-docs: true
+  kafka:
+    replicas: ${LEUNG_KAFKA_REPLICAS:1}
+    min-insync-replicas: ${LEUNG_KAFKA_MIN_ISR:1}

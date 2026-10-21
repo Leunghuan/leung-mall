@@ -1,5 +1,7 @@
 # leung-mall · 本地生活服务后端
 
+> **阶段①已实现：Sa-Token + RBAC、店铺归属、图片安全与运行配置。** 从 [阶段①学习指南](../docs/stage-1-auth.md) 开始阅读。后续 Stream、Outbox、RocketMQ、支付/退款/导出尚未开始，等待本阶段学习确认。下方压测数据属于认证迁移前的历史版本。
+
 一个"能跑、能压、能讲"的本地生活服务后端：商户/点评/关注流之外，核心是一套**能扛秒杀、丢了能补**的下单链路。
 
 不是教程项目的复刻：包名、库名、类名、DDL 全部自己重写过，v1（同步阻塞队列）与 v2（Kafka 事件）两版代码都在仓库历史里，四组对照压测的数据可复现。
@@ -13,7 +15,7 @@
 - 让所有请求都去碰数据库 → 数据库先挂
 - 只在 Redis 扣减、异步落库 → 一旦进程挂掉，Redis 扣了但订单没落，用户钱付了没货
 
-这个项目选的是第三条路：**Redis 原子预占（拦住超卖）→ Kafka 事件（保证不丢）→ 消费者幂等落库（保证最终一致）→ 定时对账（兜住所有没想到的失败）**。
+当前主线是：**Redis 原子预占 → Kafka 异步事件 → 消费者幂等落库 → 定时对账补偿**。恢复能力依赖 Redis 台账和消息持久化，预占与发送之间仍有待后续阶段修复的窗口。
 
 一句话概括设计取向：**能挡在 Redis 的绝不放到数据库，但数据库必须是最终可信的那一层。**
 
@@ -127,7 +129,7 @@
 
 结论（和预期相反的三条）：
 
-1. **换 Kafka 没有提升吞吐。** 四组都停在约 500 QPS（差异 < 1.8%），因为 `seckill.lua` 是同步执行的，HTTP 必须等它返回 —— **瓶颈是同步 Redis 预占，不是 MQ**。
+1. **四组在该负载下都约为 500 QPS。** 固定负载没有证明系统已经饱和，不能仅凭这些数据认定瓶颈是 Redis。吞吐上限需要逐步升压并观察排队与资源使用。
 2. **Kafka 是用尾延迟换可靠性。** P99 从 A 的 20ms 涨到 126–244ms（生产端序列化 + send 进了请求路径），换来的是"重启不丢单"。
 3. **消费者并发 1→3、批量 INSERT 都没改善尾部。** 每个用户只预占一单，`lock:order:<userId>` 上零竞争，多开线程只是多付开销。
 
@@ -150,95 +152,32 @@
 
 ## 6. 快速开始
 
-### 6.1 中间件（Docker Compose）
+### 6.1 全新开发环境
 
-```yaml
-# docker-compose.yml
-services:
-  mysql:
-    image: mysql:8.4
-    command: ["--mysql-native-password=ON", "--character-set-server=utf8mb4"]
-    environment:
-      MYSQL_ROOT_PASSWORD: "123"
-      MYSQL_DATABASE: leung
-    ports: ["3306:3306"]
-    volumes:
-      - mysql-data:/var/lib/mysql
-      - ./initdb:/docker-entrypoint-initdb.d:ro   # 放 schema + 初始化账号脚本
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p123"]
-      interval: 5s
-      retries: 30
-
-  redis:
-    image: redis:7
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "123456"]
-    ports: ["6379:6379"]
-    volumes: [redis-data:/data]
-
-  kafka:
-    image: apache/kafka:3.8.0
-    ports: ["29092:29092"]
-    environment:
-      KAFKA_NODE_ID: 1
-      KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://localhost:9092,EXTERNAL://<宿主可访问的IP>:29092
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
-      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-
-volumes: { mysql-data: {}, redis-data: {} }
-```
-
-> **Kafka 为什么要双 listener**：`advertised.listeners` 不是 broker 自己的地址，而是"你以后来这个地址找我"。容器内客户端和宿主机客户端能到的地址不同，就必须各给一个。写错的症状是"连得上 bootstrap，但发消息一直超时"。
-
-### 6.2 建库与账号
-
-```sql
-CREATE USER IF NOT EXISTS 'leung'@'%' IDENTIFIED WITH mysql_native_password BY '123';
-GRANT ALL PRIVILEGES ON leung.* TO 'leung'@'%';
-FLUSH PRIVILEGES;
-```
-
-> `mysql_native_password` 是给 `mysql-connector-java 5.1.47` 用的。升到 `mysql-connector-j 8.x` 后即可删掉，见 Roadmap。
-
-### 6.3 启动
+复制 `.env.example` 为 `.env`，填写自己的 MySQL、Redis 密码。编译后启动仓库提供的单节点开发配置：
 
 ```bash
-mvn clean package -DskipTests
-java -jar target/leung-mall-0.0.1-SNAPSHOT.jar
+mvn clean verify
+docker compose --profile full up -d --build
 ```
 
-配置全部支持环境变量覆盖：
+MySQL 首次启动自动执行 `initdb`。应用使用 Sa-Token + Redis，Connector/J 8.0.33 支持 MySQL 默认认证；没有内置管理员账号或固定运维 token。需要时显式配置一次性管理员手机号，详见 [学习指南](../docs/stage-1-auth.md)。
+
+### 6.2 升级已有环境
+
+已有数据库只需先执行 `initdb/06-rbac.sql`。数据库和 Redis 密码必须通过环境变量提供。已有三节点 Kafka 使用 `SPRING_PROFILES_ACTIVE=dev,cluster`，新建单节点开发环境使用 `dev`。不要用单节点 Compose 覆盖现有集群。
+
+保留 `authorization` 请求头及登录响应格式，旧 token 升级后需要重新登录。监控端点除健康检查外需要管理员权限。完整变量、图片反代及权限验收步骤见 [学习指南](../docs/stage-1-auth.md)。
+
+### 6.3 登录与秒杀
 
 ```bash
-SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:3306/leung?useSSL=false&allowPublicKeyRetrieval=true
-SPRING_DATASOURCE_USERNAME=leung
-SPRING_DATASOURCE_PASSWORD=123
-SPRING_REDIS_HOST=127.0.0.1
-SPRING_REDIS_PASSWORD=123456
-SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:29092
-```
-
-启动后：
-
-- 健康检查 `GET /actuator/health`
-- 指标 `GET /actuator/metrics`、`GET /actuator/prometheus`
-
-### 6.4 冒烟
-
-```bash
-# 1. 发验证码（开发环境把验证码写进 Redis，日志里能看到）
+# 1. 发验证码（dev 控制台输出，仍是开发短信桩）
 curl -X POST 'localhost:8081/user/code?phone=13800000001'
 
 # 2. 登录拿 token
 curl -X POST localhost:8081/user/login -H 'Content-Type: application/json' \
-     -d '{"phone":"13800000001","code":"123456"}'
+     -d '{"phone":"13800000001","code":"<刚收到的验证码>"}'
 
 # 3. 秒杀
 curl -X POST localhost:8081/voucher-order/seckill/1 -H 'authorization: <token>'
@@ -274,35 +213,36 @@ curl -X POST localhost:8081/voucher-order/seckill/1 -H 'authorization: <token>'
 
 ```
 src/main/java/com/leung/
+├── auth/          # Sa-Token、RBAC、请求鉴权与店铺归属
 ├── config/        # 异常处理、TraceId 过滤器、Kafka、缓存线程池、指标
-├── controller/    # 11 个 REST 控制器
+├── controller/    # REST 控制器
 ├── dto/           # Result / 登录表单 / MQ 消息体
 ├── entity/        # MyBatis-Plus 实体
 ├── mapper/        # Mapper 接口
 ├── mq/            # 生产端、消费端、死信、消息统一入口
 ├── service/       # 业务接口与实现（秒杀在 VoucherOrderServiceImpl）
 ├── task/          # 超时取消、对账
-└── utils/         # 锁、ID 生成、登录拦截、参数断言、TraceId
+└── utils/         # 锁、ID 生成、UserHolder、参数断言、TraceId
 src/main/resources/
 ├── seckill.lua    # 预占脚本（判库存+判重+扣减+记台账）
-├── login_touch.lua# 登录态读 + 续期合并成一次往返
+├── verify_code.lua# 原子验证并消费验证码
 ├── mapper/        # XML
 └── db/            # 增量 DDL（幂等）
 ```
 
 ---
 
-## 9. Roadmap（没做的，诚实写）
+## 9. 分阶段进度
 
 | 项 | 现状 | 打算 |
 |---|---|---|
-| `@CacheGavin` 缓存注解 | 未做 | 把"穿透/击穿/雪崩/逻辑过期"收成注解参数，`ShopServiceImpl` 能从 160 行压到 60 行 |
-| 参数校验 | 手写 `Params` 断言 | 补 `spring-boot-starter-validation` 后换成 `@Valid`（离线仓库缺 hibernate-validator，见 `Params` 注释） |
-| 接口文档 | 未接 | Knife4j 3.0.2（依赖已在本地仓库） |
-| 驱动升级 | `mysql-connector-java 5.1.47` | 升 `mysql-connector-j 8.x`，彻底摆脱 `mysql_native_password` |
-| 多实例验证 | 单实例 | 定时任务的 Redisson 互斥只在单实例上验过；多实例下"只有一个实例在扫单"没实测 |
-| Kafka 数据卷 | 未挂 | 重建容器会丢 topic 与位点，压测重跑前必须补 |
-| 容器化交付 | 中间件已容器化 | app 进 compose（`bootstrap-servers` 改服务名 `kafka:9092`）+ GitHub Actions 出绿标 |
+| ① 权限与运行基础 | 已实现 | 阅读项目目录下的 `docs/stage-1-auth.md`，学习后再进入下一阶段 |
+| ② 建单可靠性 | 待开始 | Redis Stream 可靠转投 Kafka、持久预占终态、结果查询 |
+| ③ 到期取消 | 待开始 | RocketMQ 定时检查、Outbox、幂等归还与扫描兜底 |
+| ④ 订单业务闭环 | 待开始 | 模拟支付、核销、退款 |
+| ⑤ 缓存与限流 | 待开始 | 失效补偿、GEO 同步、滑动窗口限流 |
+| ⑥ 查询与导出 | 待开始 | 店铺范围查询、后台流式导出 |
+| ⑦ 故障与性能验证 | 待开始 | 真实中间件演练、逐步升压与复测 |
 | 锁 key 命名 | `lock:lock:shop:1`（双前缀） | 功能正确但误导，属独立清理项 |
 
 ---

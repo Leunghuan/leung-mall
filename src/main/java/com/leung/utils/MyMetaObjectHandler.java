@@ -13,9 +13,8 @@ public class MyMetaObjectHandler implements MetaObjectHandler {
     public void insertFill(MetaObject metaObject) {
         LocalDateTime now = LocalDateTime.now();
         strictInsertFill(metaObject, "createTime", LocalDateTime.class, now);
-        // update_time is NOT NULL in MySQL 8 (explicit_defaults_for_timestamp=ON),
-        // and strictUpdateFill only runs on UPDATE. Without this line every INSERT
-        // binds update_time = null and fails with error 1048.
+        // MySQL 8 中 update_time 不允许为空（explicit_defaults_for_timestamp=ON），
+        // 且 strictUpdateFill 只在 UPDATE 时执行。不补这一行，INSERT 会绑定空值并触发 1048 错误。
         strictInsertFill(metaObject, "updateTime", LocalDateTime.class, now);
     }
     @Override

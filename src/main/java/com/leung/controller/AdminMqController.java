@@ -3,6 +3,7 @@ package com.leung.controller;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.leung.dto.Result;
+import com.leung.auth.RequirePermission;
 import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.entity.MqDeadLetter;
 import com.leung.mapper.MqDeadLetterMapper;
@@ -10,23 +11,19 @@ import com.leung.mq.OrderMessageProducer;
 import com.leung.task.ReconcileTask;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
 
-/** 死信重投 + 手动对账的运维入口。走 /admin/**，不经过登录拦截器，用 X-Admin-Token 鉴权 */
+/** 管理接口与其他接口使用同一套 Sa-Token 身份和 RBAC 校验。 */
 @Slf4j
 @RestController
 @RequestMapping("/admin/mq")
+@RequirePermission("admin:manage")
 public class AdminMqController {
-
-    @Value("${leung.admin-token:changeme}")
-    private String adminToken;
 
     @Resource
     private MqDeadLetterMapper deadLetterMapper;
@@ -45,10 +42,7 @@ public class AdminMqController {
 
     /** 手动触发一次对账。定时任务 5 分钟一轮，运维不想等；内部自己加锁，不会和定时那轮撞车 */
     @PostMapping("/reconcile")
-    public Result reconcile(@RequestHeader(value = "X-Admin-Token", required = false) String token) {
-        if (!adminToken.equals(token)) {
-            return Result.fail("无权访问");
-        }
+    public Result reconcile() {
         ReconcileTask reconcileTask = reconcileTaskProvider.getIfAvailable();
         if (reconcileTask == null) {
             return Result.fail("对账任务已被 leung.task.enabled=false 关闭");
@@ -58,11 +52,7 @@ public class AdminMqController {
     }
 
     @PostMapping("/replay/{id}")
-    public Result replay(@PathVariable("id") Long id,
-                         @RequestHeader(value = "X-Admin-Token", required = false) String token) {
-        if (!adminToken.equals(token)) {
-            return Result.fail("无权访问");
-        }
+    public Result replay(@PathVariable("id") Long id) {
 
         MqDeadLetter row = deadLetterMapper.selectById(id);
         if (row == null) {

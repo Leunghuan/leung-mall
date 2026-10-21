@@ -19,8 +19,8 @@ import java.util.Collections;
 /**
  * 接口文档（knife4j 3.0.2 + springfox 3.0.0，UI 在 /doc.html）。
  *
- * <p>只扫 controller 包；/admin 下的运维接口不进文档 —— 它们要 X-Admin-Token，
- * 出现在文档里会让人以为能直接调。
+ * <p>只有开发环境允许匿名访问接口文档。
+ * 管理接口也展示在文档中，调用时仍由 Sa-Token 和 RBAC 校验权限。
  */
 @Configuration
 @EnableSwagger2
@@ -33,7 +33,7 @@ public class Knife4jConfig {
                 .apiInfo(apiInfo())
                 .select()
                 .apis(RequestHandlerSelectors.basePackage("com.leung.controller"))
-                .paths(PathSelectors.regex("^(?!/admin).*"))
+                .paths(PathSelectors.any())
                 .build()
                 // 全局 authorization 头：在 /doc.html 右上角填一次 token，所有接口都带上
                 .securitySchemes(Collections.singletonList(new ApiKey("token", "authorization", "header")))

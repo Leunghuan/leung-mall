@@ -3,9 +3,6 @@ package com.leung.utils;
 public class RedisConstants {
     public static final String LOGIN_CODE_KEY = "login:code:";
     public static final Long LOGIN_CODE_TTL = 2L;
-    public static final String LOGIN_USER_KEY = "login:token:";
-    /** 登录 token 有效期（分钟），与 RefreshTokenInterceptor 的续期时长保持一致 */
-    public static final Long LOGIN_USER_TTL = 30L;
 
     public static final Long CACHE_NULL_TTL = 2L;
 
