@@ -3,40 +3,32 @@ package com.leung.service.impl;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.leung.config.SeckillMetrics;
 import com.leung.config.VoucherCache;
-import com.leung.constant.KafkaTopics;
 import com.leung.dto.Result;
 import com.leung.dto.mq.OrderCreatedMessage;
-import com.leung.entity.MqConsumeLog;
 import com.leung.entity.SeckillVoucher;
 import com.leung.entity.VoucherOrder;
-import com.leung.mapper.MqConsumeLogMapper;
 import com.leung.mapper.VoucherOrderMapper;
-import com.leung.mq.OrderMessageProducer;
 import com.leung.service.ISeckillVoucherService;
 import com.leung.service.IVoucherOrderService;
-import com.leung.utils.RedisConstants;
+import com.leung.service.OrderReservationService;
+import com.leung.service.RedisReservationStore;
 import com.leung.utils.RedisIdWorker;
 import com.leung.utils.TraceId;
 import com.leung.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DuplicateKeyException;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 
 /**
  * <p>
  *  服务实现类
  * </p>
  *
- * <p>v2 里这个类分两半：
- * {@link #seckillVoucher} 是生产端（Lua 预检 + 发事件），
- * {@link #doCreateOrder} 是消费端（幂等落库）。
+ * <p>阶段二：请求端 Lua 预占并写 Stream，消费端委托独立事务服务落库。
  *
  * <p>v1 里的 JVM 阻塞队列、单线程消费器、以及为了拿事务代理绕的
  * AopContext.currentProxy() / afterSingletonsInstantiated 全都删掉了：
@@ -55,21 +47,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private RedisIdWorker redisIdWorker;
     @Resource
-    private StringRedisTemplate stringRedisTemplate;
-    @Resource
-    private OrderMessageProducer orderMessageProducer;
-    @Resource
-    private MqConsumeLogMapper consumeLogMapper;
-    @Resource
     private SeckillMetrics seckillMetrics;
-
-    private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
-    static {
-        //初始化Lua脚本
-        SECKILL_SCRIPT = new DefaultRedisScript<>();
-        SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill.lua"));
-        SECKILL_SCRIPT.setResultType(Long.class);
-    }
+    @Resource
+    private RedisReservationStore reservationStore;
+    @Resource
+    private OrderReservationService reservationService;
 
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -92,14 +74,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //生成全局唯一ID作为订单ID
         long orderId = redisIdWorker.nextId("order");
 
-        //Lua 脚本保证"判库存 + 判重复 + 扣库存 + 记录预占"四步原子。
-        //两个 key 走 KEYS（v1 传的是空列表、全塞 ARGV，Redis Cluster 下会 CROSSSLOT）
-        Long r = stringRedisTemplate.execute(SECKILL_SCRIPT,
-                Arrays.asList(RedisConstants.seckillStockKey(voucherId),
-                              RedisConstants.seckillOrderKey(voucherId)),
-                userId.toString(),
-                String.valueOf(orderId),
-                String.valueOf(RedisConstants.SECKILL_ORDER_TTL));
+        // 同一次 Lua 写预占、台账和待转投事件，避免应用内存成为唯一的发送依据。
+        Long r = reservationStore.reserve(voucherId, userId, orderId, TraceId.current());
 
         if (r == null) {
             seckillMetrics.count(SeckillMetrics.BUSY);
@@ -115,51 +91,21 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
         seckillMetrics.count(SeckillMetrics.SUCCESS);
 
-        //traceId 跟消息走：消费者在另一个线程，ThreadLocal 带不过去
-        orderMessageProducer.sendCreated(OrderCreatedMessage.builder()
-                .orderId(orderId)
-                .userId(userId)
-                .voucherId(voucherId)
-                .createTime(System.currentTimeMillis())
-                .traceId(TraceId.current())
-                .build());
-
-        //返回订单号（订单由消费者异步落库）
+        // 返回仅表示受理；即使转投尚未运行，结果查询也可读取 Redis 中的本人元数据。
         return Result.ok(orderId);
     }
 
     /**
-     * 消费一条下单消息，幂等地落库。
-     *
-     * <p>幂等记录必须和业务在同一个事务里：拆开的话，"幂等记录提交了但业务失败"会让重试被
-     * 误判成重复消费，订单永久丢失。抛出的 DuplicateKeyException 由消费者当成"已处理"。
+     * 此方法故意没有事务：create 的事务代理返回异常时，回滚已完成，才可重新查询分类。
+     * 不能在一个已经失败的事务内捕获唯一键异常、继续写 REJECTED。
      */
-    @Transactional(rollbackFor = Exception.class)
     @Override
     public void doCreateOrder(OrderCreatedMessage msg) {
-
-        //① 幂等闸门。撞联合唯一索引 uk_msg_id 说明这条消息处理过了
-        consumeLogMapper.insert(new MqConsumeLog()
-                .setMsgId(String.valueOf(msg.getOrderId()))
-                .setTopic(KafkaTopics.ORDER_CREATED));
-
-        //② 扣 DB 库存。Redis 只是预检，这里才是事实源上的扣减
-        boolean deducted = seckillVoucherService.update()
-                .setSql("stock = stock - 1")
-                .eq("voucher_id", msg.getVoucherId())
-                .gt("stock", 0)   //乐观锁：库存大于 0 才扣得动
-                .update();
-        if (!deducted) {
-            //Redis 预占成功但 DB 没库存 —— 数据不一致，必须抛出去让重试，也要让对账 Job 发现
-            throw new IllegalStateException("DB 库存不足，Redis 预占需回滚：orderId=" + msg.getOrderId());
+        try {
+            reservationService.create(msg);
+        } catch (DuplicateKeyException conflict) {
+            if (!reservationService.resolveDuplicate(msg)) throw conflict;
         }
-
-        //③ 落订单。id 必须是消息里带过来的 orderId：用户手里的订单号、表 id、台账里的 orderId 三处同值，对账才成立
-        VoucherOrder order = new VoucherOrder();
-        order.setId(msg.getOrderId());
-        order.setUserId(msg.getUserId());
-        order.setVoucherId(msg.getVoucherId());
-        save(order);   //撞 联合唯一索引uk_user_voucher 抛 DuplicateKeyException
     }
 
     /**

@@ -27,7 +27,7 @@ public class OrderDlqConsumer {
     @Resource
     private MeterRegistry meterRegistry;
 
-    @KafkaListener(topics = KafkaTopics.ORDER_DLQ)
+    @KafkaListener(topics = KafkaTopics.ORDER_DLQ, autoStartup = "${leung.order.consumer-enabled:true}")
     public void onMessage(String payload, Acknowledgment ack) {
         OrderDlqMessage dlq = JSONUtil.toBean(payload, OrderDlqMessage.class);
 

@@ -23,7 +23,7 @@ public class OrderRetryConsumer {
     @Resource
     private OrderMessageHandler handler;
 
-    @KafkaListener(topics = KafkaTopics.ORDER_RETRY)
+    @KafkaListener(topics = KafkaTopics.ORDER_RETRY, autoStartup = "${leung.order.consumer-enabled:true}")
     public void onRetry(String payload, Acknowledgment ack) {
         int round = roundOf(payload);
         long backoff = backoffMillis(round);

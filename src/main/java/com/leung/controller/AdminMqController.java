@@ -8,6 +8,11 @@ import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.entity.MqDeadLetter;
 import com.leung.mapper.MqDeadLetterMapper;
 import com.leung.mq.OrderMessageProducer;
+import com.leung.service.OrderReservationService;
+import com.leung.entity.OrderReservation;
+import com.leung.entity.AuthAudit;
+import com.leung.mapper.AuthAuditMapper;
+import com.leung.utils.UserHolder;
 import com.leung.task.ReconcileTask;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -29,6 +34,10 @@ public class AdminMqController {
     private MqDeadLetterMapper deadLetterMapper;
     @Resource
     private OrderMessageProducer producer;
+    @Resource
+    private OrderReservationService reservations;
+    @Resource
+    private AuthAuditMapper audits;
 
     /**
      * 用 ObjectProvider 而不是 @Resource 直接注入。
@@ -40,7 +49,7 @@ public class AdminMqController {
     @Resource
     private ObjectProvider<ReconcileTask> reconcileTaskProvider;
 
-    /** 手动触发一次对账。定时任务 5 分钟一轮，运维不想等；内部自己加锁，不会和定时那轮撞车 */
+    /** 手动对账与定时入口共享同一把锁和状态规则。 */
     @PostMapping("/reconcile")
     public Result reconcile() {
         ReconcileTask reconcileTask = reconcileTaskProvider.getIfAvailable();
@@ -62,21 +71,38 @@ public class AdminMqController {
             return Result.fail("该死信没有原始消息体，无法重投");
         }
 
-        // 只有"待处理"的才能重投，防并发重复点击
-        int updated = deadLetterMapper.update(null, Wrappers.<MqDeadLetter>lambdaUpdate()
-                .set(MqDeadLetter::getStatus, 1)
-                .eq(MqDeadLetter::getId, id)
-                .eq(MqDeadLetter::getStatus, 0));
-        if (updated == 0) {
+        if (row.getStatus() != 0) {
             return Result.fail("该死信不是待处理状态");
         }
+        try {
+            OrderCreatedMessage msg = JSONUtil.toBean(row.getPayload(), OrderCreatedMessage.class);
+            OrderReservation reservation = reservations.register(msg);
+            if (OrderReservation.REJECTED.equals(reservation.getState())) {
+                audit(msg.getUserId(), id, "REPLAY_REJECTED");
+                return Result.fail("该预占已终止，不能通过死信重投重新建单");
+            }
+            msg.setRetryCount(0);
+            // 先取得确认再标记。确认后宕机可能再次投递，允许重复，由业务幂等处理。
+            // 不能先标记再异步发送，否则发送失败或退出会使死信永久变成“已重投”。
+            producer.sendCreatedConfirmed(msg);
+            deadLetterMapper.update(null, Wrappers.<MqDeadLetter>lambdaUpdate()
+                    .set(MqDeadLetter::getStatus, 1).eq(MqDeadLetter::getId, id).eq(MqDeadLetter::getStatus, 0));
+            audit(msg.getUserId(), id, "REPLAY_CONFIRMED");
+        } catch (Exception e) {
+            audit(null, id, "REPLAY_FAILED");
+            throw e;
+        }
 
-        OrderCreatedMessage msg = JSONUtil.toBean(row.getPayload(), OrderCreatedMessage.class);
-        // 必须清零：不清的话消费者一看 round >= MAX_RETRY 就立刻丢回死信，重投等于没投
-        msg.setRetryCount(0);
-        producer.sendCreated(msg);
-
-        log.warn("人工重投死信 id={} orderId={}", id, msg.getOrderId());
+        log.warn("人工重投死信已获 Kafka 确认：id={}", id);
         return Result.ok(id);
+    }
+
+    private void audit(Long targetUserId, Long deadLetterId, String outcome) {
+        AuthAudit audit = new AuthAudit();
+        audit.setOperatorId(UserHolder.getUser().getId());
+        audit.setTargetUserId(targetUserId == null ? UserHolder.getUser().getId() : targetUserId);
+        audit.setAction("MQ_REPLAY");
+        audit.setDetail("deadLetterId=" + deadLetterId + ",result=" + outcome);
+        audits.insert(audit);
     }
 }

@@ -13,7 +13,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface IVoucherOrderService extends IService<VoucherOrder> {
 
-    /** 秒杀下单：Lua 预检 + 发事件，不在这里落库 */
+    /** 秒杀下单：Lua 预占并写入 Redis Stream，返回受理的订单号。 */
     Result seckillVoucher(Long voucherId);
 
     /** 消费一条下单消息，幂等地落库 */

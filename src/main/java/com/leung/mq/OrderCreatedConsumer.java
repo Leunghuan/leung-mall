@@ -19,7 +19,7 @@ public class OrderCreatedConsumer {
     @Resource
     private OrderMessageHandler handler;
 
-    @KafkaListener(topics = KafkaTopics.ORDER_CREATED)
+    @KafkaListener(topics = KafkaTopics.ORDER_CREATED, autoStartup = "${leung.order.consumer-enabled:true}")
     public void onMessage(String payload, Acknowledgment ack) {
         handler.handle(payload, ack, KafkaTopics.ORDER_CREATED);
     }

@@ -10,7 +10,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.listener.SeekToCurrentErrorHandler;
 import org.springframework.util.backoff.ExponentialBackOff;
@@ -38,8 +37,7 @@ public class KafkaErrorHandlerConfig {
 
         SeekToCurrentErrorHandler handler = new SeekToCurrentErrorHandler(
                 (record, ex) -> producer.sendDlq(toDlq(record, ex)), backOff);
-        // 幂等命中不该重试：重试一万次结果一样
-        handler.addNotRetryableException(DuplicateKeyException.class);
+        // 已确认的重复由业务服务正常返回；未知唯一键冲突仍按故障处理，不能在兜底处吞掉。
         return handler;
     }
 

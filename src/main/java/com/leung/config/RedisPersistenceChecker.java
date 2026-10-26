@@ -16,9 +16,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 启动时报出 Redis 的持久化设置，并对"AOF 被关掉"报警。
  *
- * <p>对账判断"这笔预占没落库"的唯一依据是 Redis 台账，而它只活在内存 + AOF 里，
- * 数据库里没有副本。重建容器时少带一个 --appendonly 参数，AOF 就会静默关掉，
- * 所以把状态打成一行日志 + redis_aof_enabled 指标，让它在启动那一刻可见。
+ * <p>阶段二新增的 Stream 和尚未登记数据库的预占仍依赖 Redis 持久化。
+ * 已登记的 PENDING 可以由数据库继续对账；尚未登记的事件若连同 Redis 数据丢失则无法凭空恢复。
+ * AOF 状态用日志和指标暴露，但 AOF 开启也不代表任何故障下绝对不丢。
  */
 @Slf4j
 @Component
@@ -66,9 +66,8 @@ public class RedisPersistenceChecker {
                 log.info("Redis 持久化：appendonly={} appendfsync={} AOF={}KB 写入状态={}",
                         appendonly, appendfsync, kb, writeStatus);
             } else {
-                log.error("Redis 的 AOF 没开（appendonly={}）！台账只在内存里，"
-                        + "Redis 一重启就无法判断哪些预占没落库，对账 Job 的补发依据会失效。"
-                        + "查容器启动参数里有没有 --appendonly yes", appendonly);
+                log.error("Redis 的 AOF 没开（appendonly={}），预占/Stream 的恢复只能依赖其他持久化机制（如 RDB），"
+                        + "可能丢失最近事件。检查持久化目录挂载、appendonly 与 appendfsync 配置", appendonly);
             }
         } catch (Exception e) {
             // 查不到不该影响启动，但要说一声

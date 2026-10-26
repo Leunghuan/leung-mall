@@ -27,7 +27,7 @@ public class OrderCancelConsumer {
     @Resource
     private SeckillStockService seckillStockService;
 
-    @KafkaListener(topics = KafkaTopics.ORDER_CANCEL)
+    @KafkaListener(topics = KafkaTopics.ORDER_CANCEL, autoStartup = "${leung.order.consumer-enabled:true}")
     public void onMessage(String payload, Acknowledgment ack) {
         OrderCancelMessage msg = JSONUtil.toBean(payload, OrderCancelMessage.class);
 

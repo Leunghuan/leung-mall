@@ -25,6 +25,8 @@ public class OrderCreatedMessage implements Serializable {
     private Long userId;
     private Long voucherId;
     private Long createTime;
+    /** 首次 Redis 预占的 Unix 毫秒。补发和重试不得改写；旧消息为空时按原 ID 解码。 */
+    private Long reservedAt;
     /** 全链路追踪用。L5 加了 TraceId 过滤器之后才有值，现在会是 null */
     private String traceId;
 

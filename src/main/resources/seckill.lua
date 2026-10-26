@@ -1,36 +1,49 @@
--- KEYS[1] = seckill:stock:{voucherId}
--- KEYS[2] = seckill:order:{voucherId}
--- ARGV[1] = userId
--- ARGV[2] = orderId
--- ARGV[3] = orderKey 的 TTL（秒）
--- 返回：0 成功 / 1 库存不足 / 2 重复下单
-
-local stockKey = KEYS[1]
-local orderKey = KEYS[2]
-local userId   = ARGV[1]
-local orderId  = ARGV[2]
-local ttl      = tonumber(ARGV[3])
-
--- 判库存。必须先判 key 存不存在，再比较大小。
--- 原来写的是 tonumber(redis.call("get", key)) <= 0：key 不存在时 get 返回 false，
--- tonumber(false) 得 nil，而 Lua 里 nil <= 0 会直接抛错。
--- 库存 key 的 TTL 只有 60 分钟且 incrby 不续期，所以秒杀开始满一小时后每个请求都会炸。
-local stock = redis.call("GET", stockKey)
-if (not stock) or (tonumber(stock) <= 0) then
-    return 1
+-- KEYS：1 库存，2 用户->订单台账，3 专用转投 Stream，4 本订单查询元数据。
+-- ARGV：1 用户，2 订单，3 TTL 秒，4 券，5 traceId。
+-- 返回：0 已受理，1 库存不足，2 重复预占；结构/执行错误直接报错。
+-- 本轮按单 Redis 设计，不能宣称这些 key 已适配 Redis Cluster 同槽。
+local stockKey, ledgerKey, streamKey, metaKey = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+local userId, orderId, ttl, voucherId = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4]
+local function keyType(key)
+    return redis.call('TYPE', key).ok
 end
-
--- 判重复。orderKey 按 voucherId 拼，不是 userId ——
--- 原来拼 userId、member 也是 userId，等于"买过任意一张券就再也买不了第二张"。
--- 同时 Set 换 Hash：能按 userId 反查订单号，对账时不用回查 DB。
-if redis.call("HEXISTS", orderKey, userId) == 1 then
-    return 2
+local ledgerType, streamType = keyType(ledgerKey), keyType(streamKey)
+-- Lua 出错不会自动回滚先前写入，因此可预测的类型/参数错误必须在首次写入前拒绝。
+if (ledgerType ~= 'none' and ledgerType ~= 'hash') or
+   (streamType ~= 'none' and streamType ~= 'stream') or
+   keyType(metaKey) ~= 'none' or not ttl or ttl < 1 or ttl ~= math.floor(ttl) then
+    return redis.error_reply('INVALID_RESERVATION_KEYS_OR_TTL')
 end
+local stock = redis.call('GET', stockKey)
+if not stock then return 1 end
+local stockNumber = tonumber(stock)
+if not stockNumber or stockNumber ~= math.floor(stockNumber) then
+    return redis.error_reply('INVALID_STOCK')
+end
+if stockNumber <= 0 then return 1 end
+if redis.call('HEXISTS', ledgerKey, userId) == 1 then return 2 end
 
-redis.call("DECR", stockKey)
-redis.call("HSET", orderKey, userId, orderId)
-
--- 补 TTL。原来这个 key 永不过期，用户会被永久锁死。
--- 真正的最终约束是 DB 的唯一索引，所以这个 key 过期也不会真出现一人两单。
-redis.call("EXPIRE", orderKey, ttl)
+-- Unix 毫秒不依赖 Java 时区；订单号作为字符串原样保存，避免大整数精度损失。
+local clock = redis.call('TIME')
+local reservedAt = string.format('%.0f', tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000))
+local deducted = false
+local ok, errorMessage = pcall(function()
+    redis.call('DECR', stockKey)
+    deducted = true
+    redis.call('HSET', ledgerKey, userId, orderId)
+    redis.call('EXPIRE', ledgerKey, ttl)
+    redis.call('HSET', metaKey, 'orderId', orderId, 'userId', userId, 'voucherId', voucherId,
+        'reservedAt', reservedAt, 'createTime', reservedAt, 'traceId', ARGV[5])
+    redis.call('EXPIRE', metaKey, ttl)
+    -- 不按长度裁剪，否则可能删除 Kafka 故障期间尚未转投的事件。
+    redis.call('XADD', streamKey, '*', 'orderId', orderId, 'userId', userId,
+        'voucherId', voucherId, 'reservedAt', reservedAt, 'createTime', reservedAt, 'traceId', ARGV[5])
+end)
+if not ok then
+    -- 显式补偿已执行写入；这不是 Redis 自动事务回滚，也不是磁盘故障保证。
+    if deducted then redis.call('INCR', stockKey) end
+    redis.call('HDEL', ledgerKey, userId)
+    redis.call('DEL', metaKey)
+    return redis.error_reply('RESERVATION_WRITE_FAILED: ' .. tostring(errorMessage))
+end
 return 0

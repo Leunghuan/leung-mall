@@ -9,7 +9,6 @@ import com.leung.utils.TraceId;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
@@ -22,9 +21,8 @@ import java.util.concurrent.TimeUnit;
  * 下单消息的统一入口：加锁 → 幂等落库 → 失败分流。
  * order.created 和 order.retry 两个 listener 都调它，保证"什么算可重试"只有一份判断。
  *
- * <p>先处理业务、成功了再 ack（顺序反了就是丢单）；DuplicateKeyException 一律当"已处理"，
- * 撞哪张唯一键都说明这单已经在库里了；可重试的进 order.retry，不可重试的进 order.dlq，
- * 两条路都必须"发出去了才 ack"。
+ * <p>事务提交后才 ACK；业务层已区分同订单重投与另一订单的购买冲突。
+ * 未识别的数据库异常继续重试，不能因为异常名叫 DuplicateKeyException 就当成功。
  */
 @Slf4j
 @Component
@@ -35,7 +33,6 @@ public class OrderMessageHandler {
 
     /** 这些异常重试没有意义：抛出来就是永久性的 */
     private static final List<Class<? extends Exception>> NOT_RETRYABLE = Arrays.asList(
-            DuplicateKeyException.class,
             IllegalArgumentException.class,
             NumberFormatException.class);
 
@@ -90,9 +87,6 @@ public class OrderMessageHandler {
                     lock.unlock();
                 }
             }
-            ack.acknowledge();
-        } catch (DuplicateKeyException e) {
-            log.info("订单已存在，跳过：orderId={}", msg.getOrderId());
             ack.acknowledge();
         } catch (Exception e) {
             if (isRetryable(e) && msg.round() < MAX_RETRY) {

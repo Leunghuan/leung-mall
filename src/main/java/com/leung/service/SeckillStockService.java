@@ -61,16 +61,19 @@ public class SeckillStockService {
     }
 
     /**
-     * 对账判定"这笔预占永远落不了库"时回滚：还库存 + 清台账。不清的话每轮对账都会再还一次。
+     * 仅在 MySQL 已提交 REJECTED 后调用。按订单号比较台账，再归还库存和清台账。
      *
-     * @return true 表示库存 key 存在并已归还；false 表示 key 已过期，只清了台账
+     * @return 1 已归还；0 已释放或当前台账不属于此订单；2 库存 key 已过期，仅清台账
      */
-    public boolean reconcileRollback(Long voucherId, Long userId) {
+    public long reconcileRollback(Long voucherId, Long userId, Long orderId) {
         Long r = stringRedisTemplate.execute(RECONCILE_ROLLBACK_SCRIPT,
                 Arrays.asList(RedisConstants.seckillStockKey(voucherId),
                         RedisConstants.seckillOrderKey(voucherId)),
-                String.valueOf(userId));
-        return r != null && r == 1L;
+                String.valueOf(userId), String.valueOf(orderId));
+        if (r == null) {
+            throw new IllegalStateException("Redis 未返回预占释放结果，必须保留待重试状态");
+        }
+        return r;
     }
 
     /** 启动时把活动中的券库存灌进 Redis。用 setIfAbsent：已有的 key 不动，不覆盖正在跑的库存 */

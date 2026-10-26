@@ -85,6 +85,27 @@ logging:
     level: "%5p [%X{traceId:-}]"
 
 leung:
+  order:
+    # 只在单 Redis 上使用；Stream 是本应用单一转投组的专用队列，不能加其他消费组。
+    stream-key: stream:order:created
+    stream-group: order-kafka-relay
+    # 演练时分别关闭转投/对账/释放，恢复开关后继续处理持久记录。
+    relay-enabled: true
+    reconcile-enabled: true
+    release-enabled: true
+    # Boot 2.3 不支持 spring.kafka.listener.auto-startup，暂停消费用本开关。
+    consumer-enabled: true
+    batch-size: 50
+    relay-poll-ms: 500
+    claim-idle-ms: 30000
+    retry-max-ms: 300000
+    kafka-confirm-timeout-ms: 5000
+    # 两分钟起补发，十分钟终止；补发不修改首次预占时间。
+    repair-after-ms: 120000
+    reject-after-ms: 600000
+    repair-interval-ms: 30000
+    reconcile-delay-ms: 30000
+    release-delay-ms: 5000
   # Images are served by the controlled /upload/images endpoint, including Docker volumes.
   image-dir: ${LEUNG_IMAGE_DIR:./data/images}
   image-max-bytes: 2097152
