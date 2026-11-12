@@ -8,7 +8,6 @@ import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.entity.SeckillVoucher;
 import com.leung.entity.VoucherOrder;
 import com.leung.mapper.VoucherOrderMapper;
-import com.leung.service.ISeckillVoucherService;
 import com.leung.service.IVoucherOrderService;
 import com.leung.service.OrderReservationService;
 import com.leung.service.RedisReservationStore;
@@ -17,7 +16,6 @@ import com.leung.utils.TraceId;
 import com.leung.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 
 import javax.annotation.Resource;
@@ -40,8 +38,6 @@ import java.time.LocalDateTime;
 @Service
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService {
 
-    @Resource
-    private ISeckillVoucherService seckillVoucherService;
     @Resource
     private VoucherCache voucherCache;
     @Resource
@@ -108,29 +104,4 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
     }
 
-    /**
-     * 取消一条未支付订单。
-     *
-     * <p>幂等闸门就是 WHERE status = 1：已支付、已核销、已取消的都改不动，所以重复投递安全。
-     * DB 库存也要还 —— 只还 Redis 会让两边永久错位。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    @Override
-    public boolean cancelOrder(Long orderId, Long voucherId) {
-        boolean updated = update()
-                .set("status", 4)                          // 4 = 已取消
-                .set("cancel_time", LocalDateTime.now())
-                .eq("id", orderId)
-                .eq("status", 1)                           // 1 = 未支付
-                .update();
-        if (!updated) {
-            return false;
-        }
-
-        seckillVoucherService.update()
-                .setSql("stock = stock + 1")
-                .eq("voucher_id", voucherId)
-                .update();
-        return true;
-    }
 }

@@ -53,6 +53,13 @@ public class VoucherOrder implements Serializable {
     private LocalDateTime createTime;
 
     /**
+     * 固定支付截止时间：订单实际创建时的 createTime 加十五分钟，按上海时间保存。
+     * 与 Redis 预占时间不同；重复消费、查询、修改状态时都不能重新计算。
+     * 数据库扩展期允许历史写入方留空，新版建单显式写入，迁移只补历史空值。
+     */
+    private LocalDateTime expireAt;
+
+    /**
      * 支付时间
      */
     private LocalDateTime payTime;

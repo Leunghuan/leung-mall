@@ -1,14 +1,18 @@
 package com.leung.service;
 
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.leung.config.OrderPipelineProperties;
 import com.leung.constant.KafkaTopics;
 import com.leung.dto.mq.OrderCreatedMessage;
+import com.leung.dto.mq.OrderTimeoutCheckMessage;
 import com.leung.entity.MqConsumeLog;
+import com.leung.entity.OrderOutbox;
 import com.leung.entity.OrderReservation;
 import com.leung.entity.SeckillVoucher;
 import com.leung.entity.VoucherOrder;
 import com.leung.mapper.MqConsumeLogMapper;
+import com.leung.mapper.OrderOutboxMapper;
 import com.leung.mapper.OrderReservationMapper;
 import com.leung.mapper.SeckillVoucherMapper;
 import com.leung.mapper.VoucherOrderMapper;
@@ -18,12 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 /**
  * 所有建单/终止入口都先补建、再锁定同一个 order_id。
  * Redis 锁可以减少竞争，但数据库行锁与终态才是阻止迟到消息复活的依据。
- * 本类只操作 MySQL；事务内不等待 Kafka，也不直接修改 Redis。
+ * 本类只操作 MySQL；事务内不等待 Kafka/RocketMQ，也不直接修改 Redis。
  */
 @Service
 @RequiredArgsConstructor
@@ -32,6 +37,7 @@ public class OrderReservationService {
     private final VoucherOrderMapper orders;
     private final SeckillVoucherMapper stocks;
     private final MqConsumeLogMapper consumeLogs;
+    private final OrderOutboxMapper outbox;
     private final OrderPipelineProperties properties;
     private final Clock orderClock;
 
@@ -43,7 +49,7 @@ public class OrderReservationService {
         return row;
     }
 
-    /** 订单、数据库扣库存、消费记录与 CREATED 必须在同一事务提交。 */
+    /** 订单、数据库扣库存、到期检查事件、消费记录与 CREATED 必须在同一事务提交。 */
     @Transactional(rollbackFor = Exception.class)
     public void create(OrderCreatedMessage msg) {
         OrderReservation row = lock(msg);
@@ -64,14 +70,44 @@ public class OrderReservationService {
             reject(row, "数据库库存不足，无法创建订单");
             return;
         }
+        // 十五分钟从订单创建时起算，不使用可能已经等待数分钟的 Redis reservedAt。
+        // 同一次取时生成 createTime/expireAt；上面的终态判断使重复消息不会延长期限。
+        // 现有MySQL时间列精确到秒，先统一精度，避免JSON毫秒时间与落库截止时间不一致。
+        LocalDateTime createdAt = LocalDateTime.now(orderClock).withNano(0);
         VoucherOrder order = new VoucherOrder().setId(row.getOrderId()).setUserId(row.getUserId())
                 .setVoucherId(row.getVoucherId()).setStatus(1)
-                .setCreateTime(LocalDateTime.now(orderClock)).setUpdateTime(LocalDateTime.now(orderClock));
+                .setCreateTime(createdAt).setExpireAt(createdAt.plusMinutes(15)).setUpdateTime(createdAt);
         orders.insert(order);
+        // 普通Mapper INSERT加入当前Spring事务。只登记待办，不在事务中调用消息中间件。
+        // 插入异常必须向外抛出：不能吞异常或用INSERT IGNORE，让订单在缺少事件时提交。
+        saveTimeoutCheckEvent(order);
         consumeLogs.insert(new MqConsumeLog().setMsgId(String.valueOf(row.getOrderId()))
                 .setTopic(KafkaTopics.ORDER_CREATED));
         row.setState(OrderReservation.CREATED);
         reservations.updateById(row);
+    }
+
+    /** 只由上面的建单事务调用，不开启独立事务；任一后续步骤失败，事件也必须一起回滚。 */
+    private void saveTimeoutCheckEvent(VoucherOrder order) {
+        String eventId = OrderOutbox.ORDER_TIMEOUT_CHECK + ":" + order.getId();
+        // 数据库DATETIME按项目约定保存上海时间，转Unix毫秒时必须显式指定同一个时区。
+        long expireAtMillis = order.getExpireAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
+        OrderTimeoutCheckMessage message = new OrderTimeoutCheckMessage(
+                eventId, String.valueOf(order.getId()), expireAtMillis);
+        OrderOutbox event = new OrderOutbox();
+        event.setEventId(eventId);
+        event.setEventType(OrderOutbox.ORDER_TIMEOUT_CHECK);
+        event.setOrderId(order.getId());
+        event.setPayload(JSONUtil.toJsonStr(message));
+        event.setDeliverAt(order.getExpireAt());
+        event.setStatus(OrderOutbox.PENDING);
+        event.setAttempts(0);
+        // 允许后续投递器尽早发送，让RocketMQ等待deliverAt；此处不能把领取时间设为到期时间。
+        event.setNextRetryAt(order.getCreateTime());
+        event.setCreateTime(order.getCreateTime());
+        event.setUpdateTime(order.getCreateTime());
+        // id由MySQL自增；初始租约、错误、完成时间为空，之后由投递器领取。
+        outbox.insert(event);
     }
 
     /**

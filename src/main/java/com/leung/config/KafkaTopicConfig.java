@@ -8,7 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.config.TopicBuilder;
 
 /**
- * 声明四个 Topic。dev 单节点使用 1 副本/1 ISR，cluster 演练使用 3 副本/2 ISR。
+ * 声明建单、重试、死信三个Topic；到期检查由RocketMQ负责。
+ * dev单节点使用1副本/1 ISR，cluster演练使用3副本/2 ISR。
  * 结合生产者 acks=all，在 ISR 不足时拒绝写入，不能据此承诺绝对不丢消息。
  * 已有 Topic 的副本分配需要单独迁移，不能仅靠修改本类完成。
  * 三个 broker 放在同一台机器上也不能防机器或磁盘整体故障。
@@ -39,11 +40,6 @@ public class KafkaTopicConfig {
     @Bean
     public NewTopic orderRetryTopic() {
         return newTopic(KafkaTopics.ORDER_RETRY, 3);
-    }
-
-    @Bean
-    public NewTopic orderCancelTopic() {
-        return newTopic(KafkaTopics.ORDER_CANCEL, 3);
     }
 
     @Bean

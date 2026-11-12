@@ -43,6 +43,7 @@ public class OrderResultService {
             result.setProcessingStatus(OrderReservation.CREATED);
             result.setOrderStatus(order.getStatus());
             result.setCreatedAt(order.getCreateTime());
+            result.setExpireAt(order.getExpireAt());
         }
         return result;
     }

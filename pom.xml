@@ -16,6 +16,7 @@
     <properties>
         <java.version>1.8</java.version>
         <sa-token.version>1.45.0</sa-token.version>
+        <rocketmq-client.version>5.2.2</rocketmq-client.version>
     </properties>
     <dependencies>
         <dependency>
@@ -107,6 +108,13 @@
         <dependency>
             <groupId>org.springframework.kafka</groupId>
             <artifactId>spring-kafka</artifactId>
+        </dependency>
+
+        <!-- 5.x官方shaded SDK，沿用十秒实验已通过JDK8验证的版本，隔离gRPC/日志依赖。 -->
+        <dependency>
+            <groupId>org.apache.rocketmq</groupId>
+            <artifactId>rocketmq-client-java</artifactId>
+            <version>${rocketmq-client.version}</version>
         </dependency>
 
         <!-- 监控指标 -->

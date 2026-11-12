@@ -19,9 +19,6 @@ public final class KafkaTopics {
     /** 落库失败后的退避重试。key = userId */
     public static final String ORDER_RETRY = "order.retry";
 
-    /** 超时未支付取消。key = userId */
-    public static final String ORDER_CANCEL = "order.cancel";
-
     /** 重试超限的死信，人工处理。key = orderId */
     public static final String ORDER_DLQ = "order.dlq";
 

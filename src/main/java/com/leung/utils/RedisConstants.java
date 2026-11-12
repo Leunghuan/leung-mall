@@ -23,6 +23,8 @@ public class RedisConstants {
     public static final Long SECKILL_STOCK_TTL = 60L;
     /** 秒杀预占台账：Hash，userId -> orderId。对账 Job 靠它比对 DB */
     public static final String SECKILL_ORDER_KEY = "seckill:order:";
+    /** 已建订单库存归还标记：不设短TTL，防止迟到重试再次加库存，不能随意删除。 */
+    public static final String SECKILL_RELEASE_MARKER_KEY = "seckill:released:";
     /** 台账 TTL（秒）。要长于对账周期，也要覆盖整个活动时长 */
     public static final Long SECKILL_ORDER_TTL = 24 * 60 * 60L;
 
@@ -51,5 +53,9 @@ public class RedisConstants {
     /** seckill:order:{voucherId} */
     public static String seckillOrderKey(Long voucherId) {
         return SECKILL_ORDER_KEY + voucherId;
+    }
+
+    public static String stockReleaseMarkerKey(Long orderId) {
+        return SECKILL_RELEASE_MARKER_KEY + orderId;
     }
 }

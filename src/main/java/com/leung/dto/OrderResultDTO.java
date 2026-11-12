@@ -12,5 +12,7 @@ public class OrderResultDTO {
     private String failureReason;
     private Long reservedAt;
     private LocalDateTime createdAt;
+    /** 订单创建后返回固定付款截止时间；尚未建单时为空，查询不会续期。 */
+    private LocalDateTime expireAt;
     private String releaseStatus;
 }

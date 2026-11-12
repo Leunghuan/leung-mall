@@ -61,8 +61,8 @@ spring:
 
   task:
     scheduling:
-      # 默认是单线程，扫单和对账会互相排队。扫单那条同步发消息最多能占住线程几十分钟，
-      # 期间对账完全停摆 —— 而它恰恰是对账最该干活的时候。给两个任务各一根线程。
+      # 阶段二对账和REJECTED预占释放保留共享调度池，避免互相长期排队。
+      # 到期扫描、Outbox投递和已建订单Redis归还使用各自专用线程。
       pool:
         size: 2
       thread-name-prefix: leung-sched-
@@ -85,6 +85,33 @@ logging:
     level: "%5p [%X{traceId:-}]"
 
 leung:
+  timeout-consumer:
+    # 独立开关；与Outbox投递一起开启后，RocketMQ承担主要到期检查，扫描仅兜底。
+    enabled: ${LEUNG_TIMEOUT_CONSUMER_ENABLED:false}
+    group: order-timeout-check-group # 同一组多实例竞争；更换组会成为独立订阅。
+    await-seconds: 5 # receive长轮询等待，并非订单支付期限。
+    invisible-seconds: 30 # 接收后暂不可见；未ACK则等待重投，超限进入组死信。
+    batch-size: 8 # 最多领取8条，整批结束再拉取，限制单实例在途数量。
+    worker-threads: 4 # 每条独立事务和ACK，不包整批事务。
+    poll-ms: 1000 # 仅空结果/接收异常退避；有消息则整批结束后立即再拉。
+    shutdown-seconds: 35 # 停止拉取后等待处理任务完成，超时未确认消息交给重投。
+  stock-release:
+    # 关单入口统一后默认启用，处理事务登记的Redis归还待办；独立于MQ是否可用。
+    enabled: ${LEUNG_STOCK_RELEASE_ENABLED:true}
+    poll-ms: 1000 # 专用线程；批次、租约和退避复用下方outbox配置。
+  outbox:
+    # 投递默认关闭且独立于消费开关；按学习文档显式启用RocketMQ主链路。
+    enabled: ${LEUNG_OUTBOX_ENABLED:false}
+    endpoints: ${LEUNG_ROCKETMQ_ENDPOINTS:192.168.30.100:8088}
+    topic: ${LEUNG_ROCKETMQ_TIMEOUT_TOPIC:order-timeout-check}
+    ssl-enabled: false # 私人虚拟机实验未配置TLS；Java SDK连接Proxy gRPC端口。
+    request-timeout-ms: 5000 # 普通发送请求超时，不是订单付款期限。
+    poll-ms: 1000 # 一轮结束后再等一秒，专用线程，不挤占已有对账任务。
+    batch-size: 20
+    lease-seconds: 60 # 每条临发前领取，数据库时钟计算租约。
+    max-attempts: 10 # 达到上限进入FAILED，保留记录供人工核查。
+    retry-initial-seconds: 2 # 2、4、8…秒，最大三百秒；不改变deliver_at。
+    retry-max-seconds: 300
   order:
     # 只在单 Redis 上使用；Stream 是本应用单一转投组的专用队列，不能加其他消费组。
     stream-key: stream:order:created
@@ -106,6 +133,9 @@ leung:
     repair-interval-ms: 30000
     reconcile-delay-ms: 30000
     release-delay-ms: 5000
+  task:
+    timeout-scan-delay-ms: 300000 # 一轮结束五分钟后再跑；首次也等五分钟，不影响对账频率。
+    timeout-scan-batch-size: 500 # 每页500条，用(expire_at,id)游标继续后面的页。
   # Images are served by the controlled /upload/images endpoint, including Docker volumes.
   image-dir: ${LEUNG_IMAGE_DIR:./data/images}
   image-max-bytes: 2097152

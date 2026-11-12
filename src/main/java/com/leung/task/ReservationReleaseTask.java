@@ -13,7 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import java.util.List;
 
-/** 未建单预占的释放任务；已创建订单的取消流程留在原链路，阶段三再改造。 */
+/** 未建单REJECTED预占的释放任务；已建订单取消由独立RedisStockReleaseTask处理，两者不能混用。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor

@@ -3,7 +3,6 @@ package com.leung.mq;
 import cn.hutool.json.JSONUtil;
 import com.leung.config.OrderPipelineProperties;
 import com.leung.constant.KafkaTopics;
-import com.leung.dto.mq.OrderCancelMessage;
 import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.dto.mq.OrderDlqMessage;
 import lombok.extern.slf4j.Slf4j;
@@ -39,11 +38,6 @@ public class OrderMessageProducer {
     /** 落库失败后的重试仍按 userId 分区；跨 Topic 的重复和乱序由业务状态处理。 */
     public void sendRetry(OrderCreatedMessage msg) {
         sendSync(KafkaTopics.ORDER_RETRY, key(msg), JSONUtil.toJsonStr(msg));
-    }
-
-    /** 超时取消。同步发，原因见 sendSync */
-    public void sendCancel(OrderCancelMessage msg) {
-        sendSync(KafkaTopics.ORDER_CANCEL, String.valueOf(msg.getUserId()), JSONUtil.toJsonStr(msg));
     }
 
     /** 死信。key 用 orderId，和 KafkaTopics 里的约定一致 */

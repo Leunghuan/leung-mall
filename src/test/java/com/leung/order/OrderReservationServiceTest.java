@@ -11,12 +11,32 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.time.LocalDateTime;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doAnswer;
 
 class OrderReservationServiceTest {
+    @Test void paymentDeadlineStartsAtCreationAndDuplicateDoesNotExtendIt() throws Exception {
+        try (StageTwoDatabase db = new StageTwoDatabase()) {
+            OrderCreatedMessage msg = message(db, 101, 1);
+            db.service.register(msg);
+            // 模拟预占后排队两分钟，付款期限仍应从真正建单的时刻起算。
+            db.clock.advance(120000);
+            LocalDateTime createdAt = LocalDateTime.now(db.clock).withNano(0);
+            db.service.create(msg);
+            assertEquals(createdAt, db.orders.selectById(101L).getCreateTime());
+            assertEquals(createdAt.plusMinutes(15), db.orders.selectById(101L).getExpireAt());
+            db.clock.advance(60000);
+            db.service.create(msg);
+            assertEquals(createdAt.plusMinutes(15), db.orders.selectById(101L).getExpireAt());
+            assertEquals(1, db.countOrders());
+            assertEquals(9, db.stock());
+            assertEquals(1, db.countOutbox());
+        }
+    }
+
     private OrderCreatedMessage message(StageTwoDatabase db, long id, long user) {
         return OrderCreatedMessage.builder().orderId(id).userId(user).voucherId(1L)
                 .reservedAt(db.clock.millis()).createTime(db.clock.millis()).build();
@@ -36,6 +56,7 @@ class OrderReservationServiceTest {
             assertEquals(9, db.stock());
             assertEquals(OrderReservation.CREATED, db.reservations.selectById(101L).getState());
             assertEquals(Integer.valueOf(1), db.jdbc.queryForObject("SELECT COUNT(*) FROM tb_mq_consume_log", Integer.class));
+            assertEquals(1, db.countOutbox(), "并发重复建单只能登记一条到期检查事件");
         }
     }
 
@@ -51,6 +72,7 @@ class OrderReservationServiceTest {
             assertEquals(1, db.countOrders());
             db.service.create(message(db, 102, 1));
             assertEquals(9, db.stock());
+            assertEquals(1, db.countOutbox(), "购买冲突的第二张订单不能登记到期检查事件");
         }
     }
 
@@ -75,6 +97,7 @@ class OrderReservationServiceTest {
             assertEquals(msg.getReservedAt(), db.reservations.selectById(101L).getReservedAt());
             assertEquals(0, db.countOrders());
             assertEquals(10, db.stock());
+            assertEquals(0, db.countOutbox(), "未创建的终止预占不能生成到期检查事件");
         }
     }
 
@@ -100,6 +123,7 @@ class OrderReservationServiceTest {
             assertEquals(10, db.stock());
             assertEquals(0, db.countOrders());
             assertEquals(OrderReservation.PENDING, db.reservations.selectById(101L).getState());
+            assertEquals(0, db.countOutbox(), "事件已插入后消费记录失败，事件也必须回滚");
         }
     }
 

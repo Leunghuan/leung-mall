@@ -34,6 +34,9 @@ class OrderResultServiceTest {
             OrderResultDTO created = service.find(101L, 1L);
             assertEquals(OrderReservation.CREATED, created.getProcessingStatus());
             assertEquals(Integer.valueOf(1), created.getOrderStatus());
+            assertEquals(created.getCreatedAt().plusMinutes(15), created.getExpireAt());
+            db.clock.advance(60000);
+            assertEquals(created.getExpireAt(), service.find(101L, 1L).getExpireAt());
             OrderCreatedMessage second = OrderCreatedMessage.builder().orderId(102L).userId(1L).voucherId(1L)
                     .reservedAt(db.clock.millis()).build();
             db.service.create(second);

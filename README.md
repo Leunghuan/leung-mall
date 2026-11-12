@@ -56,7 +56,7 @@
           ReconcileTask 每 5 分钟：Redis 台账 ↔ DB 订单，差异补发/回滚 + Prometheus 计数
 ```
 
-四个 topic：`order.created`（下单）/ `order.retry`（重试）/ `order.cancel`（超时取消）/ `order.dlq`（死信）。
+Kafka保留三个topic：`order.created`（下单）/ `order.retry`（重试）/ `order.dlq`（死信）。到期关单使用RocketMQ定时检查和每五分钟扫描兜底，均调用统一关单服务；不再兼容旧Kafka取消消息。
 
 ---
 

@@ -20,8 +20,8 @@ import org.springframework.util.backoff.ExponentialBackOff;
  * <p>项目原来一个 ErrorHandler 都没配，而"没配时装的是哪个"在 spring-kafka 2.5.14 里
  * 翻字节码都找不到实例化点。显式配上一个，把不确定性消掉。
  *
- * <p>它只接 listener 方法体外部的异常（反序列化、参数绑定、ack 失败）；
- * 方法体内部的异常由 {@link OrderMessageHandler} 分流，走不到这里。
+ * <p>它接收建单链路监听器向容器抛出的异常（参数绑定、ACK失败等）；
+ * 建单方法体内部异常主要由 {@link OrderMessageHandler} 分流。
  * 用 SeekToCurrentErrorHandler 是因为 DefaultErrorHandler 要 spring-kafka 2.8+。
  */
 @Slf4j
@@ -51,7 +51,7 @@ public class KafkaErrorHandlerConfig {
     public void mountOnListenerFactory(ConcurrentKafkaListenerContainerFactory<?, ?> factory,
                                        SeekToCurrentErrorHandler handler) {
         factory.setErrorHandler(handler);
-        log.info("Kafka 错误处理器已挂载：{}（兜底用；方法体内的异常由 OrderMessageHandler 显式分流）",
+        log.info("Kafka 错误处理器已挂载：{}（建单链路兜底重试）",
                 handler.getClass().getSimpleName());
     }
 

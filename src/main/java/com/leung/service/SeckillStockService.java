@@ -1,6 +1,11 @@
 package com.leung.service;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.leung.entity.OrderReservation;
+import com.leung.entity.VoucherOrder;
 import com.leung.entity.SeckillVoucher;
+import com.leung.mapper.VoucherOrderMapper;
+import com.leung.mapper.OrderReservationMapper;
 import com.leung.utils.RedisConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -14,31 +19,24 @@ import javax.annotation.Resource;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 秒杀库存 key 的维护：预热、取消回滚、对账回滚。
+ * 秒杀库存 key 的维护：预热与未建单预占对账释放。
  *
  * <p>这个 key 以前没人负责初始化，TTL 还写死 60 分钟：跑满一小时 key 一过期，
  * Lua 那句"key 不存在就返回库存不足"会让所有请求被拒。预热就是补这个。
- * 两个回滚脚本的区别只在"要不要清台账"，理由见两个 .lua 文件。
+ * 已建订单取消归还由RedisStockReleaseTask和按订单幂等脚本负责，不能在这里直接增加库存。
  */
 @Slf4j
 @Service
 public class SeckillStockService {
 
-    /** 取消订单用：还库存，留台账 */
-    private static final DefaultRedisScript<Long> ROLLBACK_SCRIPT;
     /** 对账用：还库存，清台账 */
     private static final DefaultRedisScript<Long> RECONCILE_ROLLBACK_SCRIPT;
 
     static {
-        ROLLBACK_SCRIPT = new DefaultRedisScript<>();
-        ROLLBACK_SCRIPT.setLocation(new ClassPathResource("rollback_stock.lua"));
-        ROLLBACK_SCRIPT.setResultType(Long.class);
-
         RECONCILE_ROLLBACK_SCRIPT = new DefaultRedisScript<>();
         RECONCILE_ROLLBACK_SCRIPT.setLocation(new ClassPathResource("reconcile_rollback.lua"));
         RECONCILE_ROLLBACK_SCRIPT.setResultType(Long.class);
@@ -48,17 +46,10 @@ public class SeckillStockService {
     private StringRedisTemplate stringRedisTemplate;
     @Resource
     private ISeckillVoucherService seckillVoucherService;
-
-    /**
-     * 取消订单时回滚一次预占：还库存，保留台账（uk_user_voucher 是永久约束，取消不等于能重买）。
-     *
-     * @return true 表示真的还了；false 表示库存 key 已过期，什么都没做
-     */
-    public boolean rollbackReservation(Long voucherId) {
-        Long r = stringRedisTemplate.execute(ROLLBACK_SCRIPT,
-                Collections.singletonList(RedisConstants.seckillStockKey(voucherId)));
-        return r != null && r == 1L;
-    }
+    @Resource
+    private VoucherOrderMapper orders;
+    @Resource
+    private OrderReservationMapper reservations;
 
     /**
      * 仅在 MySQL 已提交 REJECTED 后调用。按订单号比较台账，再归还库存和清台账。
@@ -90,9 +81,20 @@ public class SeckillStockService {
             if (v.getStock() == null || v.getStock() <= 0) {
                 continue;
             }
+            String stockKey = RedisConstants.seckillStockKey(v.getVoucherId());
+            if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(stockKey))) continue;
+            // DB库存已经包含取消归还量。若此时丢失Redis key，直接重建再执行待办会多加一次。
+            // 有订单/预占/台账的活动不自动重建，交给对账重建流程核查；本步不猜测缺失库存。
+            if (orders.selectCount(Wrappers.<VoucherOrder>lambdaQuery().eq(VoucherOrder::getVoucherId, v.getVoucherId())) > 0
+                    || reservations.selectCount(Wrappers.<OrderReservation>lambdaQuery()
+                    .eq(OrderReservation::getVoucherId, v.getVoucherId())) > 0
+                    || Boolean.TRUE.equals(stringRedisTemplate.hasKey(RedisConstants.seckillOrderKey(v.getVoucherId())))) {
+                log.error("活动库存key缺失且存在订单或预占，跳过自动预热，需核查重建：voucherId={}", v.getVoucherId());
+                continue;
+            }
             long ttl = Duration.between(now, v.getEndTime()).getSeconds() + 3600L;
             Boolean ok = stringRedisTemplate.opsForValue().setIfAbsent(
-                    RedisConstants.seckillStockKey(v.getVoucherId()),
+                    stockKey,
                     String.valueOf(v.getStock()),
                     ttl, TimeUnit.SECONDS);
             if (Boolean.TRUE.equals(ok)) {
