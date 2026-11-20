@@ -2,8 +2,12 @@ package com.leung.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.leung.dto.Result;
+import com.leung.dto.OrderSnapshotDTO;
+import com.leung.config.BusinessException;
 import com.leung.entity.Voucher;
 import com.leung.mapper.VoucherMapper;
+import com.leung.mapper.ShopMapper;
+import com.leung.entity.Shop;
 import com.leung.entity.SeckillVoucher;
 import com.leung.service.ISeckillVoucherService;
 import com.leung.service.IVoucherService;
@@ -15,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import javax.annotation.Resource;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * <p>
@@ -29,6 +35,8 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
     private ISeckillVoucherService seckillVoucherService;
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private ShopMapper shops;
 
     @Override
     public Result queryVoucherOfShop(Long shopId) {
@@ -40,7 +48,32 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
 
     @Override
     @Transactional
+    public void addVoucher(Voucher voucher) {
+        validateVoucher(voucher);
+        save(voucher);
+    }
+
+    /** 商家必须给固定核销窗口；不默认套用秒杀售卖时间，避免买到无法使用的券。 */
+    private void validateVoucher(Voucher voucher) {
+        if (voucher.getUseBeginTime() != null) voucher.setUseBeginTime(voucher.getUseBeginTime().withNano(0));
+        if (voucher.getUseEndTime() != null) voucher.setUseEndTime(voucher.getUseEndTime().withNano(0));
+        OrderSnapshotDTO snapshot = new OrderSnapshotDTO();
+        snapshot.setPayAmount(voucher.getPayValue()); snapshot.setVoucherValue(voucher.getActualValue());
+        Shop shop = voucher.getShopId() == null ? null : shops.selectById(voucher.getShopId());
+        snapshot.setShopId(voucher.getShopId()); snapshot.setShopName(shop == null ? null : shop.getName());
+        snapshot.setVoucherTitle(voucher.getTitle());
+        snapshot.setUseBeginTime(voucher.getUseBeginTime()); snapshot.setUseEndTime(voucher.getUseEndTime());
+        String invalid = snapshot.validationError();
+        if (invalid != null) throw new BusinessException(invalid);
+        if (!voucher.getUseEndTime().isAfter(LocalDateTime.now(ZoneId.of("Asia/Shanghai")))) {
+            throw new BusinessException("核销结束时间必须在未来");
+        }
+    }
+
+    @Override
+    @Transactional
     public void addSeckillVoucher(Voucher voucher) {
+        validateVoucher(voucher);
         // 保存优惠券
         save(voucher);
         // 保存秒杀信息

@@ -47,12 +47,12 @@ public class Voucher implements Serializable {
     private String rules;
 
     /**
-     * 支付金额
+     * 支付金额，单位分，正整数；订单创建后按自己的金额快照结算。
      */
     private Long payValue;
 
     /**
-     * 抵扣金额
+     * 抵扣金额，单位分。
      */
     private Long actualValue;
 
@@ -65,6 +65,10 @@ public class Voucher implements Serializable {
      * 优惠券类型
      */
     private Integer status;
+    /** 固定核销有效期起点（含），按上海时间保存；不是秒杀开始时间。 */
+    private LocalDateTime useBeginTime;
+    /** 固定核销有效期终点（不含）；历史券留空时禁止新建订单，不能猜测使用期限。 */
+    private LocalDateTime useEndTime;
     /**
      * 库存
      */
@@ -72,13 +76,13 @@ public class Voucher implements Serializable {
     private Integer stock;
 
     /**
-     * 生效时间
+     * 秒杀售卖开始时间，不是核销开始时间
      */
     @TableField(exist = false)
     private LocalDateTime beginTime;
 
     /**
-     * 失效时间
+     * 秒杀售卖结束时间，不是核销截止时间
      */
     @TableField(exist = false)
     private LocalDateTime endTime;

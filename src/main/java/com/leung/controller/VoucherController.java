@@ -35,7 +35,7 @@ public class VoucherController {
     @RequirePermission("voucher:create")
     public Result addVoucher(@RequestBody Voucher voucher) {
         accessService.requireShop(voucher.getShopId(), "voucher:create");
-        voucherService.save(voucher);
+        voucherService.addVoucher(voucher);
         return Result.ok(voucher.getId());
     }
 

@@ -36,8 +36,33 @@ public class VoucherOrder implements Serializable {
      */
     private Long voucherId;
 
+    /** 新版完整快照为1，历史记录为NULL；不能把当前券价回填成历史成交价。 */
+    private Integer snapshotVersion;
+    /** 本订单应付金额快照，单位分。 */
+    private Long payAmount;
+    /** 券抵扣金额快照，单位分，不是退款金额。 */
+    private Long voucherValue;
+    /** 下单时店铺ID及名称快照，后续不随券迁店或店铺改名重算。 */
+    private Long shopId;
+    private String shopName;
+    /** 下单时券名称，查询历史订单不回查当前券名替换它。 */
+    private String voucherTitle;
+    /** 核销有效期快照：[useBeginTime,useEndTime)，与支付expireAt分开。 */
+    private LocalDateTime useBeginTime;
+    private LocalDateTime useEndTime;
+
+    /** 只判断历史内容完整，不因券已经过期而变成“快照缺失”。 */
+    public boolean hasCompleteSnapshot() {
+        if (!Integer.valueOf(1).equals(snapshotVersion)) return false;
+        com.leung.dto.OrderSnapshotDTO snapshot = new com.leung.dto.OrderSnapshotDTO();
+        snapshot.setPayAmount(payAmount); snapshot.setVoucherValue(voucherValue);
+        snapshot.setShopId(shopId); snapshot.setShopName(shopName); snapshot.setVoucherTitle(voucherTitle);
+        snapshot.setUseBeginTime(useBeginTime); snapshot.setUseEndTime(useEndTime);
+        return snapshot.validationError() == null;
+    }
+
     /**
-     * 支付方式 1：余额支付；2：支付宝；3：微信
+     * 支付方式 0：本地模拟；1：余额支付；2：支付宝；3：微信。模拟不冒充真实渠道。
      */
     private Integer payType;
 

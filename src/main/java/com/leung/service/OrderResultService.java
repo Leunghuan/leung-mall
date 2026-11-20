@@ -1,6 +1,7 @@
 package com.leung.service;
 
 import com.leung.dto.OrderResultDTO;
+import com.leung.constant.OrderStatus;
 import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.entity.OrderReservation;
 import com.leung.entity.VoucherOrder;
@@ -42,7 +43,15 @@ public class OrderResultService {
             owner(order.getUserId(), currentUserId);
             result.setProcessingStatus(OrderReservation.CREATED);
             result.setOrderStatus(order.getStatus());
+            result.setOrderStatusName(OrderStatus.fromCode(order.getStatus()).getDescription());
+            result.setSnapshotComplete(order.hasCompleteSnapshot());
+            result.setSnapshotVersion(order.getSnapshotVersion());
+            result.setPayAmount(order.getPayAmount()); result.setVoucherValue(order.getVoucherValue());
+            result.setShopId(order.getShopId()); result.setShopName(order.getShopName());
+            result.setVoucherTitle(order.getVoucherTitle());
+            result.setUseBeginTime(order.getUseBeginTime()); result.setUseEndTime(order.getUseEndTime());
             result.setCreatedAt(order.getCreateTime());
+            result.setPayTime(order.getPayTime());
             result.setExpireAt(order.getExpireAt());
         }
         return result;

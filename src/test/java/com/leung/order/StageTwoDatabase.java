@@ -39,6 +39,7 @@ final class StageTwoDatabase implements AutoCloseable {
     final MutableClock clock = new MutableClock(System.currentTimeMillis());
     final OrderPipelineProperties properties = new OrderPipelineProperties();
     final OrderOutboxProperties outboxProperties = new OrderOutboxProperties();
+    final VoucherMapper vouchers;
     final OrderReservationMapper reservations;
     final VoucherOrderMapper orders;
     final OrderOutboxMapper outbox;
@@ -53,6 +54,19 @@ final class StageTwoDatabase implements AutoCloseable {
         jdbc.execute("CREATE TABLE tb_voucher_order (id BIGINT PRIMARY KEY,user_id BIGINT,voucher_id BIGINT,"
                 + "pay_type INT,status INT DEFAULT 1,create_time TIMESTAMP,expire_at TIMESTAMP,pay_time TIMESTAMP,use_time TIMESTAMP,"
                 + "refund_time TIMESTAMP,cancel_time TIMESTAMP,update_time TIMESTAMP,UNIQUE(user_id,voucher_id))");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD snapshot_version INT");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD pay_amount BIGINT");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD voucher_value BIGINT");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD shop_id BIGINT");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD shop_name VARCHAR(128)");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD voucher_title VARCHAR(255)");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD use_begin_time TIMESTAMP");
+        jdbc.execute("ALTER TABLE tb_voucher_order ADD use_end_time TIMESTAMP");
+        jdbc.execute("CREATE TABLE tb_shop(id BIGINT PRIMARY KEY,name VARCHAR(128))");
+        jdbc.execute("CREATE TABLE tb_voucher(id BIGINT PRIMARY KEY,shop_id BIGINT,title VARCHAR(255),pay_value BIGINT,"
+                + "actual_value BIGINT,status INT,use_begin_time TIMESTAMP,use_end_time TIMESTAMP)");
+        jdbc.update("INSERT INTO tb_shop VALUES(1,'测试店铺')");
+        jdbc.update("INSERT INTO tb_voucher VALUES(1,1,'测试券',9000,10000,1,CURRENT_TIMESTAMP,DATEADD('DAY',365,CURRENT_TIMESTAMP))");
         jdbc.execute("CREATE TABLE tb_seckill_voucher (voucher_id BIGINT PRIMARY KEY,stock INT,"
                 + "create_time TIMESTAMP,begin_time TIMESTAMP,end_time TIMESTAMP,update_time TIMESTAMP)");
         jdbc.execute("CREATE TABLE tb_mq_consume_log (id BIGINT AUTO_INCREMENT PRIMARY KEY,"
@@ -72,6 +86,7 @@ final class StageTwoDatabase implements AutoCloseable {
         cfg.setMapUnderscoreToCamelCase(true);
         cfg.addMapper(OrderReservationMapper.class);
         cfg.addMapper(VoucherOrderMapper.class);
+        cfg.addMapper(VoucherMapper.class);
         cfg.addMapper(OrderOutboxMapper.class);
         cfg.addMapper(SeckillVoucherMapper.class);
         cfg.addMapper(MqConsumeLogMapper.class);
@@ -81,6 +96,7 @@ final class StageTwoDatabase implements AutoCloseable {
         SqlSessionTemplate template = new SqlSessionTemplate(factory.getObject());
         reservations = template.getMapper(OrderReservationMapper.class);
         orders = template.getMapper(VoucherOrderMapper.class);
+        vouchers = template.getMapper(VoucherMapper.class);
         outbox = template.getMapper(OrderOutboxMapper.class);
         realStocks = template.getMapper(SeckillVoucherMapper.class);
         // 委托真实 Mapper，只在并发测试中插入一个可控暂停点，不替代数据库行为。
@@ -89,6 +105,7 @@ final class StageTwoDatabase implements AutoCloseable {
         context.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(source));
         context.registerBean(OrderReservationMapper.class, () -> reservations);
         context.registerBean(VoucherOrderMapper.class, () -> orders);
+        context.registerBean(VoucherMapper.class, () -> vouchers);
         context.registerBean(SeckillVoucherMapper.class, () -> stocks);
         context.registerBean(MqConsumeLogMapper.class, () -> template.getMapper(MqConsumeLogMapper.class));
         context.registerBean(OrderOutboxMapper.class, () -> outbox);

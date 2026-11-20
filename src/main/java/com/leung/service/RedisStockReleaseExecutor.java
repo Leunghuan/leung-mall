@@ -1,6 +1,7 @@
 package com.leung.service;
 
 import cn.hutool.json.JSONUtil;
+import com.leung.constant.OrderStatus;
 import com.leung.dto.mq.RedisStockReleaseMessage;
 import com.leung.entity.OrderOutbox;
 import com.leung.entity.SeckillVoucher;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Service;
 import java.time.ZoneId;
 import java.util.Arrays;
 
-/** 事务外核验数据库事实，再执行幂等Lua；只支持本轮已取消订单，退款留后续实现。 */
+/** 取消和退款成功共用持久归还任务、订单号标记；事务外执行Lua且按订单只增加一次库存。 */
 @Service
 @RequiredArgsConstructor
 public class RedisStockReleaseExecutor {
@@ -44,11 +45,12 @@ public class RedisStockReleaseExecutor {
         }
         VoucherOrder order = orders.selectById(event.getOrderId());
         if (order == null) throw new IllegalStateException("归还事件对应订单缺失");
-        if (!Integer.valueOf(4).equals(order.getStatus()) || order.getUserId() == null || order.getUserId() <= 0
+        if ((!Integer.valueOf(OrderStatus.CANCELED.getCode()).equals(order.getStatus())
+                && !Integer.valueOf(OrderStatus.REFUNDED.getCode()).equals(order.getStatus())) || order.getUserId() == null || order.getUserId() <= 0
                 || order.getVoucherId() == null || order.getVoucherId() <= 0
                 || !String.valueOf(order.getUserId()).equals(body.getUserId())
                 || !String.valueOf(order.getVoucherId()).equals(body.getVoucherId())) {
-            throw new IllegalArgumentException("订单未取消或用户/券归属不一致");
+            throw new IllegalArgumentException("订单未取消/未退款成功或用户/券归属不一致");
         }
         SeckillVoucher voucher = stocks.selectById(order.getVoucherId());
         if (voucher == null || voucher.getEndTime() == null) {

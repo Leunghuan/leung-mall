@@ -53,13 +53,15 @@ ON DUPLICATE KEY UPDATE role_name = VALUES(role_name);
 
 INSERT INTO tb_permission (permission_code, permission_name) VALUES
 ('shop:create', '创建店铺'), ('shop:update', '修改绑定店铺'),
-('voucher:create', '为绑定店铺创建券'), ('admin:manage', '后台及运维管理')
+('voucher:create', '为绑定店铺创建券'), ('admin:manage', '后台及运维管理'),
+('voucher:redeem', '核销绑定店铺订单')
 ON DUPLICATE KEY UPDATE permission_name = VALUES(permission_name);
 
 INSERT INTO tb_role_permission (role_code, permission_code) VALUES
 ('ADMIN', 'shop:create'), ('ADMIN', 'shop:update'),
 ('ADMIN', 'voucher:create'), ('ADMIN', 'admin:manage'),
-('MERCHANT', 'shop:update'), ('MERCHANT', 'voucher:create')
+('MERCHANT', 'shop:update'), ('MERCHANT', 'voucher:create'),
+('ADMIN', 'voucher:redeem'), ('MERCHANT', 'voucher:redeem')
 ON DUPLICATE KEY UPDATE permission_code = VALUES(permission_code);
 
 -- Existing users get the ordinary role. Nobody automatically becomes an admin/merchant.

@@ -1,6 +1,7 @@
 package com.leung.service;
 
 import cn.hutool.json.JSONUtil;
+import com.leung.constant.OrderStatus;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.leung.dto.OrderCloseResult;
 import com.leung.dto.mq.RedisStockReleaseMessage;
@@ -33,10 +34,12 @@ public class OrderCloseService {
         if (orderId == null || orderId <= 0) throw new IllegalArgumentException("订单号必须为正数");
         // 行锁持有到整个事务提交，重复关单者只能在提交后读到已取消状态。
         // 这里只收订单号：库存归属和用户身份始终以数据库订单为准。
-        VoucherOrder order = orders.lockForClose(orderId);
+        VoucherOrder order = orders.lockForUpdate(orderId);
         if (order == null) return OrderCloseResult.NOT_FOUND;
-        if (Integer.valueOf(4).equals(order.getStatus())) return OrderCloseResult.ALREADY_CLOSED;
-        if (!Integer.valueOf(1).equals(order.getStatus())) return OrderCloseResult.NOT_UNPAID;
+        OrderStatus status = OrderStatus.fromCode(order.getStatus());
+        if (status == OrderStatus.CANCELED) return OrderCloseResult.ALREADY_CLOSED;
+        if (status != OrderStatus.UNPAID) return OrderCloseResult.NOT_UNPAID;
+        status.requireTransitionTo(OrderStatus.CANCELED);
         if (order.getExpireAt() == null) {
             // 扩展期旧写入方可能留空，不能猜一个期限直接关单，也不能查询时重新续十五分钟。
             throw new IllegalStateException("订单缺少固定截止时间，需核查迁移：" + orderId);

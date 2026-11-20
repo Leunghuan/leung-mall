@@ -4,6 +4,8 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.leung.config.OrderPipelineProperties;
 import com.leung.constant.KafkaTopics;
+import com.leung.constant.OrderStatus;
+import com.leung.dto.OrderSnapshotDTO;
 import com.leung.dto.mq.OrderCreatedMessage;
 import com.leung.dto.mq.OrderTimeoutCheckMessage;
 import com.leung.entity.MqConsumeLog;
@@ -16,6 +18,7 @@ import com.leung.mapper.OrderOutboxMapper;
 import com.leung.mapper.OrderReservationMapper;
 import com.leung.mapper.SeckillVoucherMapper;
 import com.leung.mapper.VoucherOrderMapper;
+import com.leung.mapper.VoucherMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +41,7 @@ public class OrderReservationService {
     private final SeckillVoucherMapper stocks;
     private final MqConsumeLogMapper consumeLogs;
     private final OrderOutboxMapper outbox;
+    private final VoucherMapper vouchers;
     private final OrderPipelineProperties properties;
     private final Clock orderClock;
 
@@ -63,6 +67,14 @@ public class OrderReservationService {
             reject(row, "同一用户已购买此券，已有订单：" + previous.getId());
             return;
         }
+        OrderSnapshotDTO snapshot = vouchers.snapshotForOrder(row.getVoucherId());
+        String invalid = snapshot == null ? "优惠券已下架、不存在或关联店铺缺失" : snapshot.validationError();
+        if (invalid == null && !snapshot.getUseEndTime().isAfter(LocalDateTime.now(orderClock))) invalid = "券核销有效期已结束";
+        if (invalid != null) {
+            // 业务配置错误是明确拒绝，沿用原有持久预占释放，不进入无意义的建单重试。
+            reject(row, invalid);
+            return;
+        }
         int deducted = stocks.update(null, Wrappers.<SeckillVoucher>lambdaUpdate()
                 .setSql("stock = stock - 1").eq(SeckillVoucher::getVoucherId, row.getVoucherId())
                 .gt(SeckillVoucher::getStock, 0));
@@ -74,8 +86,19 @@ public class OrderReservationService {
         // 同一次取时生成 createTime/expireAt；上面的终态判断使重复消息不会延长期限。
         // 现有MySQL时间列精确到秒，先统一精度，避免JSON毫秒时间与落库截止时间不一致。
         LocalDateTime createdAt = LocalDateTime.now(orderClock).withNano(0);
+        if (!snapshot.getUseEndTime().isAfter(createdAt)) {
+            // 等待库存行锁期间也可能跨过核销终点，同事务撤销刚才的扣减，再明确拒绝预占。
+            int restored = stocks.update(null, Wrappers.<SeckillVoucher>lambdaUpdate()
+                    .setSql("stock = stock + 1").eq(SeckillVoucher::getVoucherId, row.getVoucherId()));
+            if (restored != 1) throw new IllegalStateException("拒绝过期券时库存恢复失败");
+            reject(row, "等待库存期间券核销有效期已结束");
+            return;
+        }
         VoucherOrder order = new VoucherOrder().setId(row.getOrderId()).setUserId(row.getUserId())
-                .setVoucherId(row.getVoucherId()).setStatus(1)
+                .setVoucherId(row.getVoucherId()).setStatus(OrderStatus.UNPAID.getCode())
+                .setSnapshotVersion(1).setPayAmount(snapshot.getPayAmount()).setVoucherValue(snapshot.getVoucherValue())
+                .setShopId(snapshot.getShopId()).setShopName(snapshot.getShopName()).setVoucherTitle(snapshot.getVoucherTitle())
+                .setUseBeginTime(snapshot.getUseBeginTime()).setUseEndTime(snapshot.getUseEndTime())
                 .setCreateTime(createdAt).setExpireAt(createdAt.plusMinutes(15)).setUpdateTime(createdAt);
         orders.insert(order);
         // 普通Mapper INSERT加入当前Spring事务。只登记待办，不在事务中调用消息中间件。

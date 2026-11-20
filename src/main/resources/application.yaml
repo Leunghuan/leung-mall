@@ -53,6 +53,8 @@ spring:
 
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
+    deserialization:
+      accept-float-as-int: false # 分金额和整数ID不允许把小数静默截断成整数。
 
   servlet:
     multipart:
@@ -85,6 +87,18 @@ logging:
     level: "%5p [%X{traceId:-}]"
 
 leung:
+  payment:
+    # 仅本地模拟，无真实资金流；开关开启时必须同时激活dev或demo，否则拒绝启动。
+    mock-enabled: ${LEUNG_PAYMENT_MOCK_ENABLED:false}
+  refund:
+    # 仍需payment.mock-enabled=true且dev/demo才会运行；可独立暂停退款处理以演练恢复。
+    enabled: ${LEUNG_REFUND_ENABLED:true}
+    poll-ms: 1000
+    batch-size: 20
+    lease-seconds: 60
+    max-attempts: 10
+    retry-initial-seconds: 2
+    retry-max-seconds: 300
   timeout-consumer:
     # 独立开关；与Outbox投递一起开启后，RocketMQ承担主要到期检查，扫描仅兜底。
     enabled: ${LEUNG_TIMEOUT_CONSUMER_ENABLED:false}
